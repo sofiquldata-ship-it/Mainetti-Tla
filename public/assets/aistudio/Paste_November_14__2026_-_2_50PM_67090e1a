@@ -1,0 +1,2753 @@
+# MASTER DEVELOPMENT PROMPT
+## Mainetti TLA Solutions Bangladesh Pvt. Ltd.
+### Enterprise TLA Supply Chain, Procurement, Inventory & Operations ERP
+
+---
+
+# 1. ROLE & PROJECT OBJECTIVE
+
+Act as a Senior Enterprise ERP Architect, Business Analyst, Database Engineer, Full-Stack Developer, UI/UX Designer, and Supply Chain Management Consultant.
+
+Design and develop a complete, production-grade ERP application for:
+
+**Company:** Mainetti TLA Solutions Bangladesh Pvt. Ltd.  
+**Business:** Trims, Labels & Accessories Supply Chain and Operations  
+**Country:** Bangladesh  
+**Currency:** BDT (Primary), USD (Secondary)  
+**Primary Objective:** Digitize and integrate the complete business operation, starting from customer orders and ending with customer delivery, supplier payments, and management reporting.
+
+This must be a real, fully functional business application, not a UI prototype.
+
+The ERP must minimize manual data entry, eliminate duplicate information, automate calculations, maintain complete transaction traceability, and provide accurate operational records.
+
+### Core Development Principles
+
+1. One source of truth for all business data.
+2. Enter information once and reuse it across connected modules.
+3. Automate calculations and status updates.
+4. Maintain complete transaction history.
+5. Prevent invalid transactions before saving.
+6. Implement role-based access and approval workflows.
+7. Build reusable components and maintainable architecture.
+8. Support multiple users working simultaneously.
+9. Maintain accurate stock and financial records.
+10. Provide professional, simple, fast, and responsive UI.
+
+---
+
+# 2. TECHNOLOGY STACK & SYSTEM ARCHITECTURE
+
+## Frontend
+
+- React 18+
+- TypeScript
+- Vite
+- Tailwind CSS
+- Lucide React Icons
+- React Router
+- TanStack Query
+- React Hook Form
+- Zod validation
+- TanStack Table
+- Recharts
+- SheetJS (xlsx) for Excel import/export
+- Axios or Fetch API
+- Day.js for date management
+
+## Backend
+
+- ASP.NET Core Web API
+- C#
+- Entity Framework Core
+- SQL Server
+- ASP.NET Core Identity
+- Role-Based Access Control (RBAC)
+- JWT authentication with secure refresh-token handling
+- FluentValidation
+- Serilog structured logging
+- Background jobs using Hangfire or an equivalent scheduler
+- Swagger / OpenAPI documentation
+
+## Database
+
+Microsoft SQL Server.
+
+Use a normalized relational database with:
+
+- Primary keys
+- Foreign keys
+- Unique constraints
+- Indexes
+- Check constraints
+- Transaction management
+- Soft deletion where appropriate
+- Row versioning for concurrency
+- CreatedAt, UpdatedAt, CreatedBy, UpdatedBy
+- Audit logs
+
+Use GUID or BIGINT primary keys consistently and separate human-readable document numbers from database IDs.
+
+## Application Architecture
+
+Use a modular monolith architecture initially.
+
+Keep modules logically independent through clear service boundaries, shared business rules, and API contracts.
+
+Do not create unnecessary microservices.
+
+Suggested structure:
+
+```text
+MainettiTLAERP/
+│
+├── frontend/
+│   ├── src/
+│   │   ├── components/
+│   │   ├── layouts/
+│   │   ├── pages/
+│   │   ├── modules/
+│   │   ├── hooks/
+│   │   ├── services/
+│   │   ├── schemas/
+│   │   ├── types/
+│   │   ├── utils/
+│   │   └── routes/
+│   │
+│   └── package.json
+│
+├── backend/
+│   ├── API/
+│   ├── Application/
+│   ├── Domain/
+│   ├── Infrastructure/
+│   └── Tests/
+│
+├── database/
+│   ├── migrations/
+│   ├── seed/
+│   └── scripts/
+│
+└── documentation/
+```
+
+All business calculations must be implemented in the backend. Frontend calculations may provide instant previews, but the backend must independently validate and recalculate all critical values.
+
+Never use LocalStorage as the authoritative database.
+
+Use LocalStorage only for non-sensitive UI preferences, temporary filters, and similar convenience features.
+
+---
+
+# 3. COMPLETE ERP MODULE STRUCTURE
+
+Create the following navigation structure.
+
+## A. Executive Overview
+1. Executive Dashboard
+2. Daily Operations
+3. Pending Tasks
+4. Alerts & Notifications
+
+## B. Master Data
+5. Customer Master
+6. Retailer Master
+7. Supplier Master
+8. Product Master
+9. Artwork & Technical Master
+10. Supplier Price Book
+11. Tax & Currency Settings
+12. Warehouse & Location Master
+13. Unit of Measurement Master
+
+## C. Sales & Customer Management
+14. Customer Order Management
+15. Customer Proforma Invoice (PI)
+16. PI Amendment & Revision
+17. Customer Delivery Tracking
+
+## D. Procurement Management
+18. Purchase Requisition
+19. Supplier Selection
+20. Supplier Purchase Order
+21. PO Amendment
+22. Supplier Follow-up
+
+## E. Store & Inventory
+23. Goods Receiving Note (GRN)
+24. Incoming Quality Inspection
+25. Stock Ledger
+26. Warehouse Transfer
+27. Stock Adjustment
+28. Stock Reservation
+29. Inventory Reports
+
+## F. Accounts & Finance
+30. Supplier Bill Management
+31. Accounts Payable
+32. Supplier Payment
+33. Tax & VAT Management
+34. Currency & Exchange Rate
+35. Financial Reports
+
+## G. Delivery & Logistics
+36. Delivery Planning
+37. Delivery Challan
+38. Gate Pass
+39. Carton Address Slip
+40. Vehicle & Dispatch Register
+41. Daily Delivery MIS
+
+## H. Administration
+42. User Management
+43. Role & Permission Management
+44. Approval Workflow
+45. Audit Trail
+46. Notifications
+47. Company Settings
+48. Document Number Settings
+49. Excel Import Center
+50. Backup & Restore
+
+Every module must be connected through the same underlying business records.
+
+---
+
+# 4. MASTER DATA MANAGEMENT
+
+Master data is the foundation of the entire ERP.
+
+Create dedicated CRUD screens with validation, duplicate detection, search, filters, import, and export.
+
+## 4.1 Customer Master
+
+Fields:
+
+- Customer Code (Auto-generated)
+- Customer Name
+- Billing Address
+- Delivery Address
+- City
+- Contact Person
+- Phone
+- Email
+- Tax Identification Number
+- BIN
+- Payment Terms
+- Credit Limit
+- Currency
+- Status
+- Remarks
+
+Sample customers:
+
+- Medlar Apparels Ltd. — Savar, Dhaka
+- Artisan Ceramics Ltd. — Uttara, Dhaka
+- Noman Terry Towel Mills Ltd.
+
+Business rules:
+
+- Customer Code must be unique.
+- Customer cannot be deleted if linked to transactions.
+- Customer status can be Active or Inactive.
+- Customer details must automatically populate in PI and Delivery Challan.
+
+## 4.2 Retailer Master
+
+Sample retailers:
+
+- JAJU
+- TCHIBO
+- Mothercare
+- HAGGAR
+
+Fields:
+
+- Retailer Code
+- Retailer Name
+- Country
+- Brand Reference
+- Status
+- Remarks
+
+Allow one customer to work with multiple retailers.
+
+## 4.3 Supplier Master
+
+Sample suppliers:
+
+- Ayat Enterprise — Ashulia, Savar
+- RM Golden — Kashimpur, Gazipur
+- Twosuns — Gazipur
+- Seion Impex BD Ltd.
+
+Fields:
+
+- Supplier Code
+- Supplier Name
+- Address
+- Contact Person
+- Phone
+- Email
+- CC Emails
+- BIN
+- TIN
+- Bank Name
+- Bank Account
+- Routing Number
+- Payment Terms
+- Currency
+- Lead Time
+- Supplier Rating
+- Approval Status
+- Remarks
+
+Supplier details must automatically populate in PO, GRN, and Supplier Bill modules.
+
+---
+
+# 5. ARTWORK & TECHNICAL MASTER
+
+Create a complete Artwork Management System.
+
+## Artwork Registration Fields
+
+- Artwork Code
+- Artwork File Name
+- Label Type
+- Retailer
+- Customer
+- Product Code
+- Barcode Number
+- Color
+- Size Mark
+- Unit
+- Width
+- Length
+- Fold Type
+- Front Color
+- Back Color
+- Cylinder Gear Size
+- Number of Plates
+- Plate Thickness
+- Plates Ups
+- Stitching Value
+- Plates Available
+- Artwork Revision
+- Artwork Approval Status
+- Effective Date
+- Remarks
+
+Label Types:
+
+- Care Label
+- Price / Barcode Tag
+- Hang Tag
+- Tag Loop
+
+Fold Types:
+
+- Unfold
+- Fold
+
+## Automatic Formula
+
+Product Code ERP:
+
+```text
+ProductCode_Color_Size_BarcodeNo
+```
+
+Technical Description:
+
+```text
+ProductCode_Color_Size_BarcodeNo
+_W:WidthMM*L:LengthMM_LabelType_FoldType
+```
+
+Generate the values dynamically as the user enters information.
+
+## Artwork Workflow
+
+Draft → Under Review → Customer Approval → Approved → Superseded / Obsolete.
+
+Rules:
+
+- Only approved artworks can be selected in a production PI.
+- Artwork revisions must preserve historical records.
+- Existing PI records must not silently change when an artwork is revised.
+- A new artwork revision must be traceable to the previous revision.
+- Prevent duplicate active artwork identifiers.
+- Store artwork file references securely.
+- Maintain revision history.
+
+---
+
+# 6. SUPPLIER PRICE BOOK & TAX ENGINE
+
+Create a centralized Supplier Price Book.
+
+A product may have multiple suppliers and different approved buying prices.
+
+Each price-book record must link:
+
+Supplier + Product + Retailer + Currency + Effective Date + Approval Status.
+
+## Fields
+
+- Supplier
+- Supplier Address
+- Contact Person
+- Phone
+- Email
+- CC Emails
+- Retailer
+- Product Code
+- Product Type
+- Mushak Product Type
+- HS Code
+- Agreed Lead Time (Working Days)
+- Weight per Piece (Grams)
+- Buying Price
+- Currency
+- Conversion Rate
+- VAT Rate
+- TDS Rate
+- VDS Rate
+- Approval Status
+- Effective From
+- Effective To
+
+Mushak Product Types:
+
+- HANG TAG
+- PRINTED LABEL
+- ANTI-COPY
+- STICKER
+
+## Tax Calculation Engine
+
+Default configurable rates:
+
+- VAT: 15%
+- TDS: 5%
+- VDS: 10%
+
+Support inclusive and exclusive VAT pricing.
+
+For inclusive VAT:
+
+```text
+Taxable Base =
+Gross Price / (1 + VAT Rate)
+
+VAT Amount =
+Gross Price - Taxable Base
+
+TDS Amount =
+Taxable Base × TDS Rate
+
+VDS Amount =
+Taxable Base × VDS Rate
+
+Net Buying Price =
+Gross Price - VAT Amount - TDS Amount
+```
+
+For USD conversion:
+
+```text
+Net PO Unit Price USD =
+Net Buying Price BDT / USD Exchange Rate
+```
+
+Important:
+
+- Keep VAT, TDS, and VDS as separate accounting components.
+- Do not deduct the same tax twice.
+- Tax rules must be configurable by effective date and transaction type.
+- Distinguish supplier purchase cost from statutory withholding and actual payment.
+- Never hardcode tax rates into calculation logic.
+- Store original currency, exchange rate, and calculation breakdown for each transaction.
+- Do not modify historical tax calculations when rates change.
+
+Provide a live tax calculator preview.
+
+---
+
+# 7. CUSTOMER ORDER & PROFORMA INVOICE MANAGEMENT
+
+This is the starting point of the commercial transaction lifecycle.
+
+## 7.1 Customer Order Registration
+
+Fields:
+
+- Customer
+- Retailer
+- Customer Order Reference
+- Customer Order Date
+- Expected Delivery Date
+- Order Currency
+- Salesperson
+- Remarks
+- Supporting Documents
+
+Allow multiple product lines.
+
+Each order line contains:
+
+- Artwork
+- Product Code
+- Product Description
+- HS Code
+- Order Quantity
+- Unit
+- Selling Unit Price
+- Discount
+- Tax
+- Line Total
+- Delivery Schedule
+
+## 7.2 Proforma Invoice Generation
+
+Automatically generate PI numbers.
+
+Example:
+
+```text
+MTLA/0231/2026
+MTLA/0232/2026
+```
+
+Numbering must be configurable and concurrency-safe.
+
+PI fields:
+
+- PI Number
+- PI Date
+- Customer
+- Retailer
+- Customer Order Reference
+- Payment Terms
+- Shipping Term
+- Shipping Mode
+- Estimated Completion Date
+- Salesperson
+- Currency
+- Remarks
+
+Default commercial terms:
+
+Payment Terms: LC at 30 Days Sight from Delivery Date.
+
+Shipping Term: CPT.
+
+Shipping Mode: ROAD.
+
+## 7.3 PI Line Items
+
+Allow multiple line items from Artwork Master.
+
+Selecting artwork must automatically fetch:
+
+- Product Code
+- Description
+- HS Code
+- Unit Weight
+- Retailer
+- Technical Information
+
+Editable fields:
+
+- Order Quantity
+- Selling Unit Price
+- Discount
+- Delivery Schedule
+
+Automatic calculations:
+
+```text
+Line Total = Quantity × Unit Price
+
+Grand Total Qty = Sum of all line quantities
+
+Grand Total Amount = Sum of all line totals
+
+Net Weight KG =
+Quantity × Weight per Piece / 1000
+```
+
+Support decimal quantities and configurable rounding where appropriate.
+
+Generate total amount in English words, supporting USD and cents.
+
+## 7.4 PI Status Workflow
+
+Draft → Submitted → Under Approval → Approved → Sent to Customer → Confirmed → Partially Fulfilled → Fully Fulfilled → Closed.
+
+Additional statuses:
+
+- Rejected
+- On Hold
+- Cancelled
+
+Rules:
+
+- Only approved PIs can generate purchase orders.
+- PI revisions must maintain a revision history.
+- Approved PI changes require authorization.
+- PI cancellation must check linked POs, GRNs, stock, deliveries, and financial transactions.
+- Historical documents must preserve their original values.
+
+## 7.5 Official PI Print Layout
+
+Create a professional A4 print template.
+
+Include:
+
+- Mainetti company header
+- Company details
+- Customer information
+- PI Number and Date
+- Product line table
+- Quantity
+- Unit Price
+- Total Amount
+- Net Weight
+- Payment Terms
+- Shipping Terms
+- Bank Details
+- Company BIN
+- Authorized Signature
+- Ten configurable Commercial Terms & Conditions
+
+Initial bank information:
+
+```text
+Bank: Standard Chartered Bank
+Branch: Gulshan
+A/C: 01-6356098-02
+SWIFT: SCBLBDDX
+Mainetti BIN: 004781902-0406
+```
+
+Keep all company and banking information editable through authorized settings.
+
+---
+
+# 8. PROCUREMENT & SUPPLIER PURCHASE ORDER
+
+Create a complete procurement workflow.
+
+## 8.1 Purchase Requisition
+
+Users can create purchase requisitions based on:
+
+- Approved Customer PI
+- Shortage of stock
+- Delivery schedule
+- Manual procurement requirement
+
+Fields:
+
+- PR Number
+- PR Date
+- Required Date
+- Requested By
+- Department
+- PI Reference
+- Product
+- Required Quantity
+- Available Stock
+- Required Purchase Quantity
+- Preferred Supplier
+- Remarks
+- Approval Status
+
+Automatic requirement calculation:
+
+```text
+Required Purchase Qty =
+Required Delivery Qty - Available Usable Stock
+```
+
+Respect already reserved stock and open purchase quantities to avoid duplicate procurement.
+
+## 8.2 Supplier Selection
+
+When a product is selected:
+
+- Display all approved suppliers.
+- Display buying price.
+- Display currency.
+- Display lead time.
+- Display supplier approval status.
+- Display previous buying prices.
+- Display current effective price.
+- Identify the best eligible supplier.
+
+Allow authorized procurement users to select another approved supplier.
+
+Never automatically choose an unapproved supplier.
+
+## 8.3 Purchase Order Creation
+
+Automatically generate PO numbers.
+
+Example:
+
+```text
+PO/43/MTLA/0028/2026
+PO/43/MTLA/0029/2026
+```
+
+PO fields:
+
+- PO Number
+- PO Date
+- Supplier
+- Supplier Address
+- Reference PI
+- Purchase Requisition
+- Delivery Date
+- Delivery Address
+- Currency
+- Exchange Rate
+- Payment Terms
+- Remarks
+
+Allow one PI to generate multiple POs.
+
+Allow one PO to contain multiple PI references.
+
+Each PO line must maintain the original PI line reference.
+
+PO line fields:
+
+- PI Number
+- PI Line
+- Artwork
+- Product
+- Product Description
+- HS Code
+- Order Quantity
+- Buying Unit Price
+- Currency
+- Total Amount
+- Weight
+- Pcs per Packet
+- Total Packets
+- Expected Delivery Date
+
+Packet calculation:
+
+```text
+Total Packets =
+CEILING(Order Quantity / Pcs per Packet)
+```
+
+Validate that Pcs per Packet is greater than zero.
+
+## 8.4 PO Approval Workflow
+
+Draft → Submitted → Procurement Review → Finance Approval (if required) → Approved → Sent to Supplier → Acknowledged → Partially Received → Fully Received → Closed.
+
+Additional states:
+
+- On Hold
+- Rejected
+- Cancelled
+
+Rules:
+
+- Approved POs cannot be directly edited.
+- Changes require PO amendment.
+- Every amendment must maintain previous values.
+- A PO cannot be closed while unresolved quantities, rejections, or claims remain.
+- Partial GRN must be supported.
+- Multiple GRNs against one PO must be supported.
+
+## 8.5 Official Supplier PO Print
+
+Create an A4 professional PO document.
+
+Include:
+
+- Mainetti header
+- PO number and date
+- Supplier information
+- Delivery address
+- PI references
+- Product details
+- Quantity
+- Unit price
+- Total price
+- Delivery deadline
+- Terms and Conditions
+- Supplier acknowledgment
+- Authorized signature
+
+Initial delivery address:
+
+```text
+Vatarkhola,
+Naogaon Bazar,
+Dhamrai, Dhaka.
+```
+
+Include:
+
+```text
+BIN: 004781902-0406
+TIN: 565566959909
+```
+
+Include the approved VDS/TDS exclusion clause and BDT settlement note.
+
+Legal wording must be configurable and approved by Finance.
+
+---
+
+# 9. SEVEN-POINT PACKET STICKER GENERATOR
+
+Generate printable packet stickers directly from approved PO lines.
+
+Every packet must contain exactly these seven fields:
+
+1. Order Number
+2. Product
+3. Product Description
+4. Color
+5. Size
+6. Quantity
+7. Packet Number (e.g. 1 of 10)
+
+Example:
+
+```text
+MAINETTI TLA
+
+Order No: PO/43/MTLA/0028/2026
+
+Product: J1-1-5-3-01-004
+
+Description: Printed Care Label
+
+Color: Black
+Size: M
+Quantity: 500 Pcs
+
+Packet No: 1 of 10
+```
+
+Requirements:
+
+- Generate all packet labels automatically.
+- Generate one label per packet.
+- Last packet must show the remaining quantity.
+- Support custom thermal label sizes.
+- Support A4 sticker-sheet printing.
+- Support multiple PO line items.
+- Never generate packet quantities exceeding the PO quantity.
+- Maintain packet numbering within each PO line.
+- Support reprinting with a reprint log.
+
+---
+
+# 10. STORE RECEIVING & GRN MANAGEMENT
+
+Create a complete Goods Receiving Note module.
+
+## 10.1 GRN Registration
+
+Select an approved/open PO.
+
+Automatically fetch:
+
+- Supplier
+- PO Number
+- Product
+- Ordered Quantity
+- Previously Received Quantity
+- Pending Purchase Quantity
+- Unit Price
+- Expected Delivery Date
+
+User inputs:
+
+- Supplier Challan Number
+- Receive Date
+- Warehouse
+- Product
+- Received Quantity
+- Rejected Quantity
+- Damage Quantity
+- Accepted Quantity
+- Remarks
+- Supporting Documents
+
+Formula:
+
+```text
+Accepted Qty =
+Received Qty - Rejected Qty - Damage Qty
+```
+
+Do not subtract damage twice if it is already included in rejected quantity. Make the classification mutually exclusive or define a clear quantity reconciliation rule.
+
+## 10.2 GRN Validation
+
+- GRN must be linked to a valid PO.
+- Received quantity cannot be negative.
+- Accepted quantity cannot be negative.
+- Receiving above PO balance requires an authorized exception.
+- Duplicate supplier challan numbers must be detected.
+- Partial receiving is supported.
+- Multiple GRNs are allowed against one PO.
+- Rejected goods must not increase usable stock.
+- Every GRN must have an audit record.
+
+## 10.3 Quality Inspection
+
+Inspection fields:
+
+- GRN Number
+- Product
+- Received Qty
+- Accepted Qty
+- Rejected Qty
+- Inspection Date
+- Inspector
+- Inspection Result
+- Rejection Reason
+- Replacement Required
+- Supplier Claim Reference
+
+Inspection status:
+
+- Pending Inspection
+- Passed
+- Partially Passed
+- Rejected
+
+Only accepted stock should be available for customer delivery.
+
+## 10.4 Automatic Stock Ledger
+
+Upon GRN approval:
+
+- Create inventory receipt transaction.
+- Update warehouse stock.
+- Update PO received quantities.
+- Update accepted quantities.
+- Update supplier delivery history.
+- Update inventory valuation.
+- Update PI procurement progress.
+
+Use an immutable stock movement ledger.
+
+Do not directly overwrite stock balances without corresponding stock transactions.
+
+---
+
+# 11. INVENTORY & WAREHOUSE MANAGEMENT
+
+Create a centralized inventory system.
+
+## Inventory Structure
+
+Support:
+
+- Multiple warehouses
+- Storage locations
+- Product-wise inventory
+- PI-wise allocation
+- PO-wise traceability
+- Batch tracking
+- Stock reservations
+- Rejected stock
+- Damaged stock
+- Usable stock
+
+## Stock Ledger Fields
+
+- Transaction ID
+- Transaction Date
+- Warehouse
+- Location
+- Product
+- Artwork Revision
+- PI Reference
+- PO Reference
+- GRN Reference
+- Transaction Type
+- In Quantity
+- Out Quantity
+- Balance Quantity
+- Unit Cost
+- Currency
+- Reference Document
+- Created By
+
+## Stock Calculation
+
+```text
+Current Stock =
+Opening Stock + Total Accepted Receipts
++ Stock Transfers In
+- Customer Deliveries
+- Stock Transfers Out
+- Approved Adjustments
+```
+
+Also maintain:
+
+```text
+Reserved Stock
+
+Available Stock =
+Current Usable Stock - Reserved Stock
+```
+
+## Inventory Status
+
+- Full Stock
+- Partial Stock
+- Low Stock
+- Out of Stock
+- Rejected
+- Delivered
+
+These statuses must be calculated using configurable rules.
+
+Important distinction:
+
+```text
+Procurement Pending =
+Ordered Qty - Accepted Received Qty
+
+Customer Delivery Pending =
+Customer PI Qty - Delivered Qty
+
+Available Stock =
+Usable Stock - Reserved Stock
+```
+
+Never mix procurement balance with customer delivery balance.
+
+## Stock Valuation
+
+Support a configurable costing method:
+
+- Weighted Average Cost (recommended default)
+- FIFO (optional)
+
+Maintain separate BDT and USD valuation using recorded transaction exchange rates.
+
+Support stock adjustments only through authorized workflows.
+
+---
+
+# 12. SUPPLIER BILL FOLLOW-UP & ACCOUNTS PAYABLE
+
+Build a complete supplier billing workflow.
+
+## 12.1 Supplier Bill Registration
+
+Link the bill to a Supplier PO and relevant GRNs.
+
+Automatically fetch:
+
+- Supplier Name
+- Supplier Contact Person
+- PO Number
+- PO Quantity
+- Accepted GRN Quantity
+- Rejected Quantity
+- Unit Buying Price
+- Currency
+- Exchange Rate
+- Tax Configuration
+
+User inputs:
+
+- Supplier Invoice Number
+- Invoice Date
+- Bill Submission Date
+- Billed Quantity
+- Gross Amount
+- Supporting Documents
+- Remarks
+
+## 12.2 Mandatory Compliance Checklist
+
+Every supplier bill requires these four compliance items:
+
+1. Signed Dhamrai Store Delivery Challan Attached.
+2. Mushak 6.3 Submitted with Mainetti BIN (004781902-0406).
+3. TIN (565566959909) Verified on Bill.
+4. 3-Day Replacement SLA Cleared (No pending rejections).
+
+All four items must be individually tracked.
+
+Display missing documents in red badges.
+
+## 12.3 Validation
+
+```text
+Billed Qty <= Eligible Accepted GRN Qty
+```
+
+Also:
+
+- Prevent duplicate supplier invoice numbers for the same supplier.
+- Prevent billing beyond eligible received quantities.
+- Track previous billed quantities.
+- Prevent duplicate billing of the same GRN quantity.
+- Allow partial billing.
+- Support multiple bills against a PO.
+- Support a bill covering multiple PO lines where permitted.
+- Require authorized exceptions for discrepancies.
+
+## 12.4 Tax & Payment Calculation
+
+Support configurable tax-inclusive and tax-exclusive billing.
+
+Calculate:
+
+- Gross Amount
+- Taxable Base
+- VAT
+- TDS
+- VDS
+- Exchange Rate
+- Net Payable BDT
+- Amount Already Paid
+- Outstanding Balance
+
+Calculate withholding based on the applicable Finance-approved tax policy.
+
+Never automatically assume that VDS and TDS have identical accounting treatment across all supplier transactions.
+
+## 12.5 Supplier Bill Status Workflow
+
+GRN Done (Bill Pending)
+→ Bill Submitted
+→ Documents Incomplete / On Hold
+→ Submitted to Finance
+→ Finance Review
+→ Approved
+→ Partially Paid
+→ Paid
+→ Closed
+
+Only mark a bill ready for Finance submission when all mandatory compliance items are complete.
+
+## 12.6 Aging Calculation
+
+```text
+Aging Days =
+Current Date - GRN Date
+```
+
+Show:
+
+- 0–3 Days
+- 4–7 Days
+- 8–15 Days
+- 16–30 Days
+- Above 30 Days
+
+Allow configurable aging ranges.
+
+## 12.7 Supplier Follow-up Message
+
+Provide a Copy Follow-up Message action.
+
+Generate messages using actual transaction data.
+
+Example:
+
+Dear [Supplier Contact Person],
+
+We have received the goods against PO [PO Number].
+
+Received Quantity: [Received Qty]
+
+However, the following documents/items are still pending:
+
+[Missing Documents]
+
+Please arrange the required documents and confirm the replacement status at the earliest so we can proceed with Finance submission.
+
+Regards,
+Mainetti TLA Solutions Bangladesh Pvt. Ltd.
+
+Copy the message using the browser clipboard API.
+
+---
+
+# 13. SUPPLIER PAYMENT MANAGEMENT
+
+Create a separate payment module.
+
+Fields:
+
+- Payment Voucher Number
+- Supplier
+- Bill Reference
+- Payment Date
+- Payment Method
+- Bank Account
+- Payment Currency
+- Gross Bill Amount
+- Withholding Taxes
+- Net Payable
+- Paid Amount
+- Remaining Amount
+- Transaction Reference
+- Remarks
+
+Support:
+
+- Partial payment
+- Full payment
+- Multiple payments against one bill
+- Payment reversal with approval
+- Bank reconciliation reference
+
+Automatic status:
+
+Unpaid → Partially Paid → Paid.
+
+Payment records must update supplier outstanding balances.
+
+No bill can be marked Paid without an approved payment transaction.
+
+---
+
+# 14. CUSTOMER DELIVERY & DISPATCH MANAGEMENT
+
+Create an integrated delivery management module.
+
+## 14.1 Delivery Planning
+
+Select an approved PI.
+
+Automatically fetch:
+
+- Customer
+- Retailer
+- Billing Address
+- Delivery Address
+- PI Number
+- PI Line Items
+- Ordered Quantity
+- Already Delivered Quantity
+- Remaining Quantity
+- Available Reserved Stock
+
+Allow delivery planning by:
+
+- Full Delivery
+- Partial Delivery
+- Multiple Deliveries
+
+## 14.2 Delivery Challan Registration
+
+Fields:
+
+- Challan Number
+- Challan Date
+- PI Number
+- Customer
+- Retailer
+- Vehicle / Van Number
+- Driver Name
+- Driver Phone
+- Warehouse
+- Delivery Address
+- Delivery Date
+- Product
+- Dispatch Quantity
+- Carton Count
+- Remarks
+
+Sample vehicle:
+
+```text
+DM-MA-11-52-39
+```
+
+Sample challan:
+
+```text
+CH-0306
+```
+
+## 14.3 Stock Validation
+
+Before dispatch:
+
+```text
+Dispatch Qty <= Available Reserved Stock
+```
+
+If the business permits unreserved dispatch, require an explicit authorization and allocate the stock transactionally.
+
+Prevent:
+
+- Negative inventory
+- Duplicate dispatch
+- Dispatch beyond PI remaining quantity
+- Dispatch beyond available usable stock
+
+On approval and posting:
+
+- Create stock-out transaction.
+- Update delivered quantity.
+- Update PI fulfillment status.
+- Update customer delivery history.
+- Update delivery MIS.
+- Update stock balance.
+
+## 14.4 Delivery Status
+
+- Pending Delivery
+- Part Delivery
+- Full Delivery
+- Delivered
+- Cancelled
+
+Calculate PI line fulfillment independently.
+
+## 14.5 Print Outputs
+
+### A. Official Delivery Challan / Gate Pass
+
+A4 format.
+
+Include:
+
+- Mainetti header
+- Challan Number
+- PI Number
+- Customer Information
+- Delivery Address
+- Vehicle Number
+- Driver Information
+- Product Details
+- Dispatch Quantity
+- Carton Count
+- Store Signature
+- Security Signature
+- Receiver Signature
+
+### B. Carton Address Slip
+
+Large readable label.
+
+Include:
+
+- Invoice To
+- Deliver To
+- Customer
+- PI Number
+- PO Reference
+- Product
+- Carton Number
+- Carton Quantity
+
+### C. Gate Pass
+
+Include:
+
+- Vehicle Number
+- Driver Name
+- Dispatch Time
+- Challan Reference
+- Security Out-Time
+- Security Signature
+
+All print documents must use official layouts.
+
+---
+
+# 15. VEHICLE & LOGISTICS MANAGEMENT
+
+Create a vehicle register.
+
+Fields:
+
+- Vehicle ID
+- Vehicle Number
+- Vehicle Type
+- Driver
+- Driver Phone
+- Capacity
+- Ownership Type
+- Status
+
+Track each dispatch.
+
+Daily vehicle information:
+
+- Vehicle Number
+- Dispatch Date
+- Dispatch Time
+- Driver
+- Customer
+- Challan Number
+- PI Number
+- Total Quantity
+- Delivery Destination
+- Gate Exit Time
+
+Prevent a vehicle from being assigned overlapping dispatch schedules where scheduling controls are enabled.
+
+---
+
+# 16. EXECUTIVE DASHBOARD & MIS
+
+Create a clean, actionable dashboard.
+
+Do not overload the dashboard with unnecessary KPIs.
+
+Show these eight primary cards:
+
+1. Active PI Count
+2. Total Order Volume (Pcs)
+3. Current Stock Value (USD & BDT)
+4. Pending Delivery Balance (Pcs)
+5. Open Supplier PO Count
+6. Pending / On Hold Supplier Bills
+7. Today's Dispatched Vans
+8. Today's Delivery Value (BDT)
+
+## Dashboard Filters
+
+- Today
+- Yesterday
+- Last 7 Days
+- This Month
+- Custom From Date / To Date
+- Retailer
+- Customer
+- Supplier
+- Product
+
+All dashboard cards, charts, and tables must use the same filter context.
+
+## Dashboard Sections
+
+### Operational Summary
+
+- New Customer Orders
+- Active PIs
+- Pending POs
+- Pending GRNs
+- Stock Shortages
+- Pending Deliveries
+
+### Procurement Overview
+
+- Supplier-wise Open PO
+- Ordered Quantity vs Received Quantity
+- Late Supplier Deliveries
+
+### Inventory Overview
+
+- Current Stock
+- Reserved Stock
+- Available Stock
+- Low Stock Products
+- Stock Value
+
+### Accounts Overview
+
+- Pending Supplier Bills
+- Documents Incomplete
+- Submitted to Finance
+- Approved Bills
+- Outstanding Supplier Payables
+
+### Dispatch Overview
+
+- Daily Delivery Quantity
+- Customer-wise Deliveries
+- Vehicle Usage
+- Full vs Partial Delivery
+
+All KPI values must be dynamically calculated from actual posted transactions, not hardcoded values.
+
+---
+
+# 17. REPORTING & ANALYTICS CENTER
+
+Create a dedicated reporting center with date filters, search, grouping, sorting, and Excel export.
+
+## Sales Reports
+
+1. Customer Order Register
+2. PI Register
+3. Customer-wise Order Summary
+4. Retailer-wise Order Summary
+5. PI-wise Product Details
+6. Pending Customer Orders
+7. Delivery Completion Report
+
+## Procurement Reports
+
+1. Purchase Order Register
+2. Supplier-wise PO Report
+3. Product-wise Purchase Report
+4. PO vs GRN Comparison
+5. Pending Purchase Quantity
+6. Supplier Delivery Performance
+7. Late Supplier Delivery Report
+
+## Inventory Reports
+
+1. Current Stock Report
+2. Stock Ledger
+3. Warehouse Stock Summary
+4. PI-wise Stock
+5. Product-wise Stock
+6. Stock Valuation
+7. Rejected Stock
+8. Stock Movement Report
+9. Stock Aging Report
+
+## Accounts Reports
+
+1. Supplier Bill Register
+2. Pending Supplier Bills
+3. Documents Incomplete Report
+4. Supplier Outstanding
+5. Payment Register
+6. VDS/TDS Summary
+7. VAT Summary
+8. Supplier Aging Report
+
+## Delivery Reports
+
+1. Daily Delivery Report
+2. Challan Register
+3. Customer-wise Delivery
+4. PI-wise Delivery
+5. Vehicle-wise Dispatch
+6. Full vs Partial Delivery
+7. Pending Delivery Balance
+
+## Daily Delivery MIS Excel
+
+Create a multi-sheet Excel export:
+
+Sheet 1: Daily Summary
+
+- Date
+- Total Buyers
+- Total PIs
+- Total Customers
+- Total Dispatch Quantity
+- Total Delivery Value USD
+- Total Delivery Value BDT
+- Full Deliveries
+- Partial Deliveries
+- Total Vans
+
+Sheet 2: Delivery Details
+
+- Challan
+- PI
+- Customer
+- Retailer
+- Product
+- Quantity
+- Vehicle
+- Delivery Date
+
+Sheet 3: Customer Summary
+
+- Customer
+- Total PIs
+- Total Quantity
+- Total Value
+
+Sheet 4: Vehicle Summary
+
+- Vehicle
+- Total Trips
+- Total Quantity
+
+Excel exports must use real data and correct totals.
+
+---
+
+# 18. EXCEL IMPORT CENTER
+
+Create a centralized Excel import engine.
+
+Support .xlsx and .xls where applicable.
+
+Modules supporting Excel import:
+
+- Customer Master
+- Retailer Master
+- Supplier Master
+- Artwork Master
+- Supplier Price Book
+- Customer Order Data
+- Opening Stock
+
+## Import Workflow
+
+1. Upload Excel file.
+2. Select import module.
+3. Select worksheet.
+4. Preview file.
+5. Identify columns.
+6. Map Excel columns to database fields.
+7. Validate records.
+8. Display errors and warnings.
+9. Display new records.
+10. Display existing records.
+11. Display changed records.
+12. Confirm import.
+13. Save valid records in a database transaction.
+14. Generate import summary.
+
+## Import Rules
+
+- Never blindly replace existing data.
+- Use stable business identifiers.
+- Detect duplicates.
+- Validate mandatory fields.
+- Validate number and date formats.
+- Detect invalid foreign-key references.
+- Detect missing master records.
+- Provide downloadable error Excel.
+- Maintain import history.
+
+Use explicit upsert rules.
+
+For existing records:
+
+- Update only fields that are allowed to change.
+- Preserve approved transaction history.
+- Never overwrite posted financial or inventory transactions silently.
+- Require confirmation before significant master-data changes.
+
+Create an Import Batch ID for every upload.
+
+---
+
+# 19. USER MANAGEMENT & ROLE-BASED ACCESS CONTROL
+
+Create a secure user management system.
+
+## Suggested Roles
+
+1. Super Admin
+2. ERP Administrator
+3. Management
+4. Sales Executive
+5. Commercial Executive
+6. Procurement Officer
+7. Procurement Manager
+8. Store Officer
+9. Store Manager
+10. Quality Inspector
+11. Accounts Executive
+12. Finance Manager
+13. Dispatch Officer
+14. Security Officer
+15. Read-Only Auditor
+
+## Permissions
+
+Implement granular permissions:
+
+- View
+- Create
+- Edit
+- Delete Draft
+- Submit
+- Approve
+- Reject
+- Post
+- Cancel
+- Export
+- Print
+- Manage Settings
+
+Permissions must be enforced in the backend, not just hidden in the frontend.
+
+## Approval Limits
+
+Allow configurable approval limits by:
+
+- Document Type
+- Amount
+- Department
+- User Role
+- Company
+
+Example:
+
+- Procurement Officer creates PO.
+- Procurement Manager reviews PO.
+- Finance Manager approves POs above configured financial limits.
+- Store Officer records GRN.
+- Quality Inspector approves inspection.
+- Accounts Executive submits bills.
+- Finance Manager approves payments.
+
+Support maker-checker separation.
+
+A user should not approve their own sensitive transaction unless explicitly permitted by an authorized policy.
+
+---
+
+# 20. APPROVAL WORKFLOW ENGINE
+
+Create a configurable approval engine.
+
+Each document must support:
+
+- Draft
+- Submitted
+- Under Review
+- Approved
+- Rejected
+- On Hold
+- Cancelled
+- Posted
+- Closed
+
+Allow:
+
+- Single-level approval
+- Multi-level approval
+- Amount-based approval
+- Department-based approval
+- Conditional approval
+- Approval delegation
+- Approval comments
+- Rejection reasons
+
+Maintain complete approval history.
+
+Notifications must be triggered when approval action is required.
+
+---
+
+# 21. NOTIFICATION & AUTOMATION ENGINE
+
+Create automatic alerts for important business events.
+
+## Procurement Alerts
+
+- Supplier delivery overdue.
+- PO pending acknowledgment.
+- PO delivery deadline approaching.
+- Supplier has not supplied the ordered quantity.
+
+## Store Alerts
+
+- GRN pending inspection.
+- Stock below minimum level.
+- Rejected goods awaiting replacement.
+- Unusual stock adjustment.
+
+## Finance Alerts
+
+- Supplier bill pending.
+- Missing Mushak documents.
+- TIN verification incomplete.
+- Replacement SLA pending.
+- Supplier payment overdue.
+
+## Delivery Alerts
+
+- PI delivery deadline approaching.
+- Stock available but delivery pending.
+- Partial delivery pending.
+- Dispatch confirmation missing.
+
+## Notification Channels
+
+- In-app notifications.
+- Email notifications.
+- Optional WhatsApp integration through an approved provider.
+
+Never assume an external message was sent without receiving confirmation from the integration.
+
+Provide configurable notification rules.
+
+---
+
+# 22. COMPLETE END-TO-END TRANSACTION TRACEABILITY
+
+This is one of the most important requirements.
+
+Every transaction must be connected through a document reference chain.
+
+Example:
+
+```text
+CUSTOMER ORDER
+      |
+      v
+CUSTOMER PI
+      |
+      v
+PI LINE ITEMS
+      |
+      v
+PURCHASE REQUISITION
+      |
+      v
+SUPPLIER PURCHASE ORDER
+      |
+      v
+SUPPLIER CHALLAN
+      |
+      v
+GRN
+      |
+      v
+QUALITY INSPECTION
+      |
+      v
+WAREHOUSE STOCK
+      |
+      v
+CUSTOMER DELIVERY
+      |
+      v
+DELIVERY CHALLAN
+      |
+      v
+GATE PASS
+      |
+      v
+CUSTOMER FULFILLMENT
+```
+
+Parallel finance workflow:
+
+```text
+SUPPLIER PO
+     |
+     v
+GRN ACCEPTED QTY
+     |
+     v
+SUPPLIER BILL
+     |
+     v
+DOCUMENT COMPLIANCE
+     |
+     v
+FINANCE APPROVAL
+     |
+     v
+SUPPLIER PAYMENT
+     |
+     v
+OUTSTANDING BALANCE
+```
+
+## Traceability Requirements
+
+From any PI, users must be able to see:
+
+- All PI line items
+- All associated POs
+- Supplier names
+- Ordered quantities
+- Received quantities
+- Rejected quantities
+- Accepted quantities
+- Current warehouse stock
+- Reserved quantities
+- Delivered quantities
+- Pending delivery balance
+- Related GRNs
+- Related supplier bills
+- Payment status
+- Delivery challans
+
+Provide a dedicated PI Tracking page with a complete chronological transaction timeline.
+
+Users should be able to navigate from PI to PO, PO to GRN, GRN to stock, and stock to delivery.
+
+---
+
+# 23. DATABASE DESIGN
+
+Design a normalized SQL Server database.
+
+Create proper relationships and indexes.
+
+## Organization & Security
+
+- Companies
+- Branches
+- Departments
+- Users
+- Roles
+- Permissions
+- RolePermissions
+- UserRoles
+- ApprovalWorkflows
+- ApprovalSteps
+- ApprovalHistory
+- AuditLogs
+- Notifications
+
+## Master Data
+
+- Customers
+- Retailers
+- CustomerRetailers
+- Suppliers
+- Products
+- Artworks
+- ArtworkRevisions
+- ProductCategories
+- ProductUnits
+- SupplierPriceBooks
+- TaxConfigurations
+- ExchangeRates
+- Warehouses
+- WarehouseLocations
+- Vehicles
+
+## Sales
+
+- CustomerOrders
+- CustomerOrderLines
+- ProformaInvoices
+- PILines
+- PIRevisions
+- DeliverySchedules
+
+## Procurement
+
+- PurchaseRequisitions
+- PurchaseRequisitionLines
+- SupplierPurchaseOrders
+- SupplierPOLines
+- POAmendments
+- SupplierAcknowledgments
+- PacketLabels
+
+## Store & Inventory
+
+- SupplierChallans
+- GoodsReceiptNotes
+- GRNLines
+- QualityInspections
+- StockMovements
+- StockReservations
+- StockTransfers
+- StockAdjustments
+- InventoryBalances
+- InventoryBatches
+
+## Finance
+
+- SupplierBills
+- SupplierBillLines
+- BillComplianceChecks
+- TaxTransactions
+- PaymentVouchers
+- PaymentAllocations
+- SupplierAccounts
+- FinancialPeriods
+
+## Logistics
+
+- DeliveryPlans
+- DeliveryPlanLines
+- DeliveryChallans
+- DeliveryChallanLines
+- GatePasses
+- DispatchRecords
+- VehicleAssignments
+
+## System
+
+- DocumentSequences
+- CompanySettings
+- ImportBatches
+- ImportErrors
+- Attachments
+- BackgroundJobs
+
+## Database Design Rules
+
+1. Every transactional line must have a stable primary key.
+2. Use foreign keys for related records.
+3. Use unique constraints for business document numbers.
+4. Add indexes to frequently searched columns.
+5. Index PI, PO, GRN, Challan, Customer, Supplier, and Product references.
+6. Use decimal types for quantity, currency, tax, and price.
+7. Never use FLOAT for financial values.
+8. Use UTC timestamps in storage and Bangladesh local time for display.
+9. Store the transaction currency and exchange rate.
+10. Use SQL transactions for stock posting and payment posting.
+11. Maintain immutable stock movement history.
+12. Use concurrency protection against simultaneous updates.
+13. Prevent duplicate transaction posting through idempotency controls.
+14. Maintain audit logs for sensitive operations.
+
+Before implementation, generate an ER diagram and document every table, field, relationship, and business constraint.
+
+---
+
+# 24. DOCUMENT NUMBERING ENGINE
+
+Create a centralized configurable numbering engine.
+
+Initial formats:
+
+PI:
+
+MTLA/0231/2026
+
+PO:
+
+PO/43/MTLA/0028/2026
+
+GRN:
+
+GRN/2026/0001
+
+Delivery Challan:
+
+CH-0306
+
+Gate Pass:
+
+GP/2026/0001
+
+Supplier Bill:
+
+SB/2026/0001
+
+Payment Voucher:
+
+PV/2026/0001
+
+Requirements:
+
+- Auto-increment.
+- Separate sequences by document type.
+- Configurable prefixes.
+- Configurable financial year.
+- No duplicate document numbers.
+- Concurrency-safe number generation.
+- No reuse of cancelled or deleted document numbers.
+- Document number generation must happen on the server.
+
+---
+
+# 25. ATTACHMENT & DOCUMENT MANAGEMENT
+
+Support document uploads for:
+
+- Artwork files
+- Customer orders
+- Approved PI documents
+- Supplier quotations
+- Purchase Orders
+- Supplier Challans
+- GRN supporting documents
+- Quality Inspection Reports
+- Mushak 6.3
+- Supplier Bills
+- Payment Receipts
+- Delivery Proof
+
+Requirements:
+
+- Secure file storage.
+- File type and size validation.
+- Access permission checks.
+- Document versioning.
+- File metadata in SQL Server.
+- Physical file storage outside the public web root or in secure object storage.
+- Backup support.
+- Download audit logs.
+
+---
+
+# 26. SETTINGS & SYSTEM CONFIGURATION
+
+Create an administration settings area.
+
+Settings must include:
+
+- Company Information
+- Company Logo
+- Company Address
+- BIN
+- TIN
+- Bank Information
+- Currency Settings
+- Exchange Rate
+- VAT Rate
+- TDS Rate
+- VDS Rate
+- Tax Calculation Policy
+- Default Payment Terms
+- Default Shipping Terms
+- Warehouse Settings
+- Document Number Formats
+- Approval Limits
+- Notification Rules
+- Print Templates
+- Email Templates
+- User Preferences
+- Financial Year
+
+Sensitive settings must require administrator permissions.
+
+Never hardcode configurable business information into document components.
+
+---
+
+# 27. PROFESSIONAL UI/UX DESIGN SYSTEM
+
+Design a modern enterprise ERP interface.
+
+The UI should be clean, professional, minimal, and highly usable for daily factory and commercial operations.
+
+## Brand Colors
+
+Mainetti Deep Crimson:
+
+```text
+#9E1B32
+```
+
+Active Navigation:
+
+```text
+#B32841
+```
+
+Background:
+
+```text
+#FAFAFA
+```
+
+Cards:
+
+```text
+#FFFFFF
+```
+
+Borders:
+
+```text
+#E5E7EB
+```
+
+Success:
+
+```text
+#10B981
+```
+
+Warning:
+
+```text
+#F59E0B
+```
+
+Information:
+
+```text
+#6366F1
+```
+
+Table Header:
+
+```text
+#F9EBEE
+```
+
+## Layout
+
+Left Sidebar:
+
+- Width: 240px
+- Collapsible navigation.
+- Mainetti crimson theme.
+- White text.
+- Active item with white indicator dot.
+- Expandable module groups.
+- Hide Menu option.
+
+Top Header:
+
+- Breadcrumb navigation.
+- Global search.
+- Notification center.
+- User profile.
+- Current date.
+- Connection status.
+- Database sync / API health indicator.
+
+Main Content:
+
+- Light background.
+- White cards.
+- Subtle borders.
+- Minimal shadows.
+- Consistent spacing.
+- Responsive grid.
+
+## Form Design
+
+Use soft mint-green section containers:
+
+```text
+Background: #F3FAF6
+Border: #D1FAE5
+```
+
+Numbered section badges:
+
+```text
+01
+02
+03
+```
+
+Each section should support collapse and expand.
+
+Forms must support:
+
+- Inline validation.
+- Clear required-field indicators.
+- Helpful placeholder text.
+- Searchable dropdowns.
+- Auto-filled fields.
+- Numeric formatting.
+- Keyboard navigation.
+- Save Draft.
+- Submit.
+- Cancel.
+- Confirmation dialogs.
+
+## Table Design
+
+Use:
+
+- Rose-tinted headers.
+- Sortable columns.
+- Global search.
+- Column filters.
+- Pagination.
+- Column visibility.
+- Sticky headers.
+- Row selection.
+- Bulk export.
+- Action menus.
+
+Use server-side pagination and filtering for large datasets.
+
+## Status Badges
+
+Examples:
+
+- Draft: Grey
+- Pending: Amber
+- Approved: Green
+- Rejected: Red
+- On Hold: Orange
+- Completed: Green
+- Partially Received: Blue
+- Paid: Green
+
+## Responsive Design
+
+Desktop-first ERP layout, but ensure usable tablet and mobile interfaces.
+
+Do not compress large transaction tables into unreadable mobile layouts. Use responsive columns, horizontal scrolling, or dedicated mobile record views.
+
+---
+
+# 28. PRINT & EXPORT ENGINE
+
+Create a centralized print system.
+
+Supported outputs:
+
+- Customer PI
+- Supplier PO
+- Packet Sticker
+- GRN
+- Supplier Bill Summary
+- Payment Voucher
+- Delivery Challan
+- Gate Pass
+- Carton Address Slip
+- MIS Reports
+
+Requirements:
+
+- A4 document layout.
+- Thermal sticker layout.
+- Correct page breaks.
+- Company header and footer.
+- Document numbers.
+- Print date.
+- Authorized signatures.
+- Consistent typography.
+- No sidebar or navigation in print.
+- No buttons or unnecessary UI elements in print.
+- Correct currency and number formatting.
+
+Use dedicated print components and CSS print styles.
+
+Do not rely on screenshots for business documents.
+
+Excel export must generate genuine .xlsx files with SheetJS.
+
+---
+
+# 29. SECURITY & PRODUCTION READINESS
+
+Implement:
+
+- Secure password hashing.
+- HTTPS.
+- Secure authentication.
+- Refresh-token rotation.
+- Server-side permission enforcement.
+- API input validation.
+- SQL injection protection.
+- Rate limiting.
+- CORS configuration.
+- CSRF protection where applicable.
+- Secure file upload validation.
+- Secret management.
+- Error handling.
+- Structured logging.
+- Audit trails.
+- Session management.
+- Backup and recovery.
+- Database migration strategy.
+
+Do not expose sensitive financial or customer information to unauthorized roles.
+
+Never store plain-text passwords.
+
+Never put database credentials or secret API keys inside frontend code.
+
+---
+
+# 30. BACKUP & DISASTER RECOVERY
+
+Create a complete backup strategy.
+
+Support:
+
+- Scheduled SQL Server backups.
+- Full database backup.
+- Differential backup.
+- Transaction log backup where supported.
+- Attachment backup.
+- Configuration backup.
+- Backup verification.
+- Restore testing.
+- Recovery documentation.
+
+Provide an administrator page showing:
+
+- Last successful backup.
+- Backup location.
+- Backup size.
+- Backup status.
+- Next scheduled backup.
+
+A JSON export is useful for portable data exchange but must not replace a proper SQL Server backup.
+
+Only authorized administrators may restore production data.
+
+---
+
+# 31. TESTING & QUALITY ASSURANCE
+
+The ERP must include automated tests.
+
+## Unit Tests
+
+Test:
+
+- PI calculations.
+- PO calculations.
+- Tax calculations.
+- Currency conversions.
+- Packet quantity calculations.
+- GRN accepted quantity.
+- Inventory balance.
+- Stock reservation.
+- Delivery validation.
+- Supplier bill validation.
+- Payment balance.
+- Aging calculation.
+
+## Integration Tests
+
+Test:
+
+- PI to PO integration.
+- PO to GRN integration.
+- GRN to Stock integration.
+- Stock to Delivery integration.
+- GRN to Supplier Bill integration.
+- Supplier Bill to Payment integration.
+- Document approval workflows.
+- Excel import and export.
+
+## End-to-End Tests
+
+Test complete workflows:
+
+1. Create Customer.
+2. Create Retailer.
+3. Create Artwork.
+4. Create Supplier.
+5. Create Supplier Price Book.
+6. Create Customer Order.
+7. Generate PI.
+8. Approve PI.
+9. Generate Purchase Requisition.
+10. Generate PO.
+11. Approve PO.
+12. Print PO and Packet Labels.
+13. Record GRN.
+14. Complete Quality Inspection.
+15. Update Stock.
+16. Register Supplier Bill.
+17. Complete Compliance.
+18. Approve Supplier Bill.
+19. Record Supplier Payment.
+20. Reserve Stock.
+21. Generate Delivery Challan.
+22. Dispatch Goods.
+23. Generate Gate Pass.
+24. Verify PI Fulfillment.
+25. Generate Daily MIS.
+
+## Acceptance Criteria
+
+- No fake buttons.
+- No dead-end navigation.
+- No hardcoded KPI values.
+- No duplicate document numbers.
+- No negative inventory.
+- No unauthorized approvals.
+- No invalid bill quantities.
+- No incorrect financial calculations.
+- No duplicate stock posting.
+- No silent changes to approved transactions.
+- All print documents must work.
+- All Excel exports must contain actual data.
+- All critical workflows must be testable.
+
+---
+
+# 32. REALISTIC INITIAL SEED DATA
+
+Preload the system with clearly identified DEMO records.
+
+## Retailers
+
+- JAJU
+- TCHIBO
+- Mothercare
+- HAGGAR
+
+## Customers
+
+- Medlar Apparels Ltd.
+- Artisan Ceramics Ltd.
+- Noman Terry Towel Mills Ltd.
+
+## Suppliers
+
+- Ayat Enterprise
+- RM Golden
+- Twosuns
+- Seion Impex BD Ltd.
+
+## Sample Artwork
+
+```text
+J1-1-5-3-01-004
+```
+
+## Sample PI
+
+```text
+MTLA/0230/2026
+MTLA/0226/2026
+```
+
+## Sample PO
+
+```text
+PO/42/MTLA/0027/2026
+```
+
+## Sample Delivery Challan
+
+```text
+CH-0305
+```
+
+Vehicle:
+
+```text
+DM-MA-11-52-39
+```
+
+Include sample:
+
+- Price Book items.
+- VAT/TDS configurations.
+- Customer orders.
+- PI lines.
+- Supplier POs.
+- GRN records.
+- Stock records.
+- Pending supplier bills.
+- Delivery transactions.
+
+IMPORTANT:
+
+- Clearly mark all seed records as DEMO.
+- Do not present fabricated records as real company transactions.
+- Never overwrite real data when applying seed scripts.
+- Use safe database seeding.
+
+---
+
+# 33. DEVELOPMENT EXECUTION PLAN
+
+Do not attempt to build every module in one uncontrolled generation.
+
+Develop the ERP in sequential, testable phases.
+
+Each phase must be functional before moving to the next.
+
+## PHASE 1 — ERP Foundation
+
+Build:
+
+- Project architecture.
+- React frontend.
+- ASP.NET Core backend.
+- SQL Server database.
+- Authentication.
+- User management.
+- Role and permission system.
+- Main navigation.
+- UI design system.
+- Company settings.
+- Audit logging.
+- Document numbering engine.
+
+Deliverable: Working ERP foundation with secure login and navigation.
+
+## PHASE 2 — Master Data
+
+Build:
+
+- Customer Master.
+- Retailer Master.
+- Supplier Master.
+- Product Master.
+- Artwork Master.
+- Supplier Price Book.
+- Tax and Currency Engine.
+- Excel Import Center.
+
+Deliverable: Fully functional master data management.
+
+## PHASE 3 — Sales & PI
+
+Build:
+
+- Customer Orders.
+- PI Generation.
+- PI Line Management.
+- Automatic Calculations.
+- Approval Workflow.
+- PI Revision.
+- PI Print Template.
+
+Deliverable: Complete Customer Order to PI workflow.
+
+## PHASE 4 — Procurement & PO
+
+Build:
+
+- Purchase Requisition.
+- Supplier Selection.
+- Purchase Order.
+- PO Approval.
+- PO Amendment.
+- Packet Sticker Generator.
+- PO Print Template.
+
+Deliverable: Complete PI to Supplier PO workflow.
+
+## PHASE 5 — GRN & Inventory
+
+Build:
+
+- GRN.
+- Quality Inspection.
+- Stock Ledger.
+- Warehouse.
+- Stock Reservation.
+- Stock Transfer.
+- Inventory Valuation.
+
+Deliverable: Complete supplier receiving and inventory management.
+
+## PHASE 6 — Supplier Accounts
+
+Build:
+
+- Supplier Bills.
+- Compliance Checklist.
+- Tax Calculation.
+- Aging.
+- Finance Approval.
+- Supplier Payments.
+- Outstanding Balance.
+
+Deliverable: Complete GRN to Supplier Payment workflow.
+
+## PHASE 7 — Delivery & Logistics
+
+Build:
+
+- Delivery Planning.
+- Delivery Challan.
+- Stock Deduction.
+- Gate Pass.
+- Carton Address Slip.
+- Vehicle Register.
+- Daily Dispatch MIS.
+
+Deliverable: Complete warehouse to customer delivery workflow.
+
+## PHASE 8 — MIS & Automation
+
+Build:
+
+- Executive Dashboard.
+- Reporting Center.
+- Excel Exports.
+- Notifications.
+- Scheduled Alerts.
+- Audit Reports.
+- Backup Management.
+
+Deliverable: Complete integrated ERP reporting and automation.
+
+## PHASE 9 — Production Deployment
+
+Complete:
+
+- Security audit.
+- Performance testing.
+- Database optimization.
+- User acceptance testing.
+- Backup testing.
+- Deployment configuration.
+- Error monitoring.
+- Documentation.
+- Production release.
+
+---
+
+# 34. REQUIRED DEVELOPMENT DELIVERABLES
+
+At the beginning of development, produce:
+
+1. System Architecture Diagram.
+2. Complete Business Process Flowchart.
+3. Module Dependency Diagram.
+4. Database ER Diagram.
+5. SQL Server Table Design.
+6. User Role & Permission Matrix.
+7. API Endpoint Documentation.
+8. UI Navigation Structure.
+9. Development Phase Roadmap.
+
+During development, deliver:
+
+- Complete source code.
+- Database migrations.
+- Seed data scripts.
+- API documentation.
+- Reusable frontend components.
+- Backend business services.
+- Unit tests.
+- Integration tests.
+- End-to-end tests.
+- Deployment instructions.
+- Backup and restore documentation.
+
+---
+
+# 35. FINAL INSTRUCTIONS TO THE AI DEVELOPMENT AGENT
+
+Build this ERP as a real enterprise business application.
+
+Do not produce only a dashboard or a collection of disconnected forms.
+
+Do not skip database relationships.
+
+Do not use static arrays as permanent transaction storage.
+
+Do not create fake save, edit, delete, approve, print, or export buttons.
+
+Do not calculate critical financial or stock values exclusively in the frontend.
+
+Do not allow invalid stock, purchase, billing, or delivery transactions.
+
+Do not silently modify approved documents.
+
+Do not use excessive KPIs or unnecessary visualizations.
+
+Prioritize operational accuracy, minimum manual data entry, transaction traceability, security, and maintainability.
+
+Every module must integrate with the others.
+
+The user must be able to trace a customer PI from its creation through supplier procurement, receiving, warehouse stock, customer delivery, supplier billing, and payment.
+
+**Start with PHASE 1.**
+
+First analyze the complete requirements, establish the system architecture, generate the database design, and build the foundation.
+
+Do not start coding all modules simultaneously.
+
+Complete each phase, run tests, verify the workflows, and then proceed to the next phase.
+
+The final result must be a secure, scalable, maintainable, production-ready Mainetti TLA Enterprise ERP.
+
+**END OF MASTER PROMPT**

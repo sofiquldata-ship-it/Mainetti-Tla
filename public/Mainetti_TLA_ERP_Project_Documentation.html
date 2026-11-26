@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Mainetti TLA Operations ERP - Project Documentation</title>
+<style>
+  body { font-family: 'Calibri', Arial, sans-serif; line-height: 1.6; color: #111827; margin: 40px; }
+  h1 { color: #9E1B32; border-bottom: 2px solid #9E1B32; padding-bottom: 8px; font-size: 26px; }
+  h2 { color: #1E293B; margin-top: 30px; font-size: 20px; border-bottom: 1px solid #CBD5E1; padding-bottom: 4px; }
+  h3 { color: #334155; font-size: 16px; margin-top: 20px; }
+  p, li { font-size: 14px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 15px; margin-bottom: 15px; }
+  th, td { border: 1px solid #CBD5E1; padding: 8px 12px; text-align: left; font-size: 13px; }
+  th { background-color: #1E293B; color: #ffffff; }
+  tr:nth-child(even) { background-color: #F8FAFC; }
+  .footer { margin-top: 40px; font-size: 12px; color: #64748B; text-align: center; border-top: 1px solid #E2E8F0; padding-top: 10px; }
+</style>
+</head>
+<body>
+
+<h1>Mainetti TLA Bangladesh Operations ERP — Project Documentation</h1>
+<p><strong>Client:</strong> Mainetti TLA Solutions Bangladesh Pvt. Ltd.<br>
+<strong>System:</strong> Enterprise Resource Planning (ERP) & Operations Management Suite<br>
+<strong>Date:</strong> November 2026</p>
+
+<h2>1. Executive Summary & Overview</h2>
+<p>The <strong>Mainetti TLA Operations ERP</strong> is a bespoke, production-grade enterprise application built to streamline end-to-end Garments Accessories & Packaging manufacturing operations. It seamlessly coordinates Master Data Hub, Product Technical Specs, Customer Proforma Invoices (PI), Supplier Purchase Orders (PO), Store Inventory, Delivery Challan & Gate Passes, and Daily Management Information System (MIS) Reporting.</p>
+
+<h2>2. Technology Stack & Programming Languages</h2>
+<p>The system is developed using modern web technologies and robust language standards:</p>
+<ul>
+  <li><strong>TypeScript (<code>.ts</code>, <code>.tsx</code>):</strong> Used across all frontend components, data models, state management, and calculation utilities to guarantee type safety and prevent runtime errors.</li>
+  <li><strong>JavaScript (Node.js / Express):</strong> Powers the backend development server and API middleware.</li>
+  <li><strong>Tailwind CSS v4:</strong> Provides high-performance utility-first styling for corporate slate and crimson themes (<code>#1E293B</code>, <code>#9E1B32</code>).</li>
+  <li><strong>jsPDF & jspdf-autotable:</strong> Client-side PDF generation engine for official Delivery Challans and Purchase Orders.</li>
+  <li><strong>SheetJS (xlsx):</strong> Automated Excel workbook generator for multi-sheet Daily Delivery MIS reports and master inventory backups.</li>
+</ul>
+
+<h2>3. Architecture & Module Breakdown</h2>
+<table>
+  <tr>
+    <th>Module Name</th>
+    <th>Primary Function</th>
+    <th>Key Features</th>
+  </tr>
+  <tr>
+    <td><strong>MIS Dashboard</strong></td>
+    <td>Executive Overview</td>
+    <td>Real-time KPIs, buyer analytics, and operational status tickers.</td>
+  </tr>
+  <tr>
+    <td><strong>Product Master</strong></td>
+    <td>Catalog & Specs</td>
+    <td>Manages Labels, Paper Tags, Tag Loops, and Barcodes with technical parameters.</td>
+  </tr>
+  <tr>
+    <td><strong>Customer Proforma Invoices (PI)</strong></td>
+    <td>Sales & Orders</td>
+    <td>Tracks buyer requirements, quantities, and links directly to production queues.</td>
+  </tr>
+  <tr>
+    <td><strong>PO Issue</strong></td>
+    <td>Procurement</td>
+    <td>Supplier PO creation with VDS/TDS toggles (Excluding/Including) and Mushak-compliant naming.</td>
+  </tr>
+  <tr>
+    <td><strong>Goods Inventory</strong></td>
+    <td>Store Management</td>
+    <td>Real-time stock ledger, stock receipts, and inventory balance tracking.</td>
+  </tr>
+  <tr>
+    <td><strong>Challan & Dispatch</strong></td>
+    <td>Gate Pass & Delivery</td>
+    <td>Challan generation with automated stock deduction, compact 50% notes boxes, and executive signatures.</td>
+  </tr>
+  <tr>
+    <td><strong>Delivery Report</strong></td>
+    <td>MIS Reporting</td>
+    <td>Daily dispatch summaries and 4-sheet Excel workbook exports.</td>
+  </tr>
+</table>
+
+<h2>4. Document Generation & Formatting</h2>
+<p>Both Delivery Challans and Purchase Orders adhere strictly to corporate formatting guidelines:</p>
+<ul>
+  <li><strong>Delivery Challan Footer:</strong> Features a compact, 50% reduced dual-compartment box for Receipt Notes and Declaration Certification, coupled with a generous signature gap before the dual-column sign-off strip.</li>
+  <li><strong>Color Theme:</strong> Styled in professional slate (<code>#1E293B</code>) and Mainetti crimson headers.</li>
+</ul>
+
+<div class="footer">
+  <p>&copy; 2026 Mainetti TLA Solutions Bangladesh Pvt. Ltd. All rights reserved. Generated via AI Studio ERP Build Engine.</p>
+</div>
+
+</body>
+</html>
