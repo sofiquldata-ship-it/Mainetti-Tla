@@ -710,6 +710,7 @@ BEGIN
         ReceiptPrefix       NVARCHAR(40)  NULL,
         FinancialYear       NVARCHAR(20)  NOT NULL DEFAULT N'2026',
         ActiveUserId        NVARCHAR(64)  NOT NULL DEFAULT N'usr-1',
+        ExtendedConfigJson  NVARCHAR(MAX) NULL,
         UpdatedAtUtc        DATETIME2     NOT NULL DEFAULT SYSUTCDATETIME()
     );
 END
@@ -718,14 +719,18 @@ GO
 IF OBJECT_ID(N'erp.Sys_Users', N'U') IS NULL
 BEGIN
     CREATE TABLE erp.Sys_Users (
-        Id           NVARCHAR(64)  NOT NULL CONSTRAINT PK_Sys_Users PRIMARY KEY,
-        FullName     NVARCHAR(150) NOT NULL,
-        Email        NVARCHAR(180) NOT NULL,
-        Department   NVARCHAR(120) NOT NULL DEFAULT N'',
-        RoleName     NVARCHAR(80)  NOT NULL DEFAULT N'Read-Only Auditor',
-        Status       NVARCHAR(20)  NOT NULL DEFAULT N'Active'
-                     CONSTRAINT CK_Sys_Users_Status CHECK (Status IN (N'Active', N'Inactive')),
-        UpdatedAtUtc DATETIME2     NOT NULL DEFAULT SYSUTCDATETIME()
+        Id                  NVARCHAR(64)  NOT NULL CONSTRAINT PK_Sys_Users PRIMARY KEY,
+        FullName            NVARCHAR(150) NOT NULL,
+        Username            NVARCHAR(80)  NULL,
+        Email               NVARCHAR(180) NOT NULL,
+        Department          NVARCHAR(120) NOT NULL DEFAULT N'',
+        RoleName            NVARCHAR(80)  NOT NULL DEFAULT N'Read-Only Auditor',
+        Status              NVARCHAR(20)  NOT NULL DEFAULT N'Active'
+                            CONSTRAINT CK_Sys_Users_Status CHECK (Status IN (N'Active', N'Inactive')),
+        PasswordHash        NVARCHAR(300) NULL,
+        PasswordUpdatedAt   NVARCHAR(50)  NULL,
+        PagePermissionsJson NVARCHAR(MAX) NULL,
+        UpdatedAtUtc        DATETIME2     NOT NULL DEFAULT SYSUTCDATETIME()
     );
 END
 GO

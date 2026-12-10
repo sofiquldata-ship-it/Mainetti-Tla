@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { useErp } from '../../context/ErpContext';
+import { formatDate } from '../../utils/calculations';
 import { downloadImportErrorsExcel } from '../../utils/excel';
 import {
   PriceBookImportSummary,
@@ -164,9 +165,13 @@ export const PriceBookShortcutImportModal: React.FC<PriceBookShortcutImportModal
 
     notify(
       `Imported Price Book: +${res.inserted} new, ${res.updated} updated${
-        res.skipped > 0 ? `, ${res.skipped} skipped` : ''
-      }${res.createdMastersCount > 0 ? ` (+${res.createdMastersCount} Master records synced)` : ''}.`,
-      'success'
+        res.pendingApproval > 0
+          ? `, ${res.pendingApproval} price change(s) sent for Super Admin approval`
+          : ''
+      }${res.skipped > 0 ? `, ${res.skipped} skipped` : ''}${
+        res.createdMastersCount > 0 ? ` (+${res.createdMastersCount} Master records synced)` : ''
+      }.`,
+      res.pendingApproval > 0 ? 'warning' : 'success'
     );
 
     setPasteText('');
@@ -469,7 +474,7 @@ export const PriceBookShortcutImportModal: React.FC<PriceBookShortcutImportModal
                                   {it.agreedLeadTimeWd} WD · {it.approvalStatus}
                                 </p>
                                 <p className="text-[10px] text-[#64748B]">
-                                  From {it.effectiveFrom}
+                                  From {formatDate(it.effectiveFrom)}
                                 </p>
                               </td>
                             </>

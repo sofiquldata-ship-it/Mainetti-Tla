@@ -2,7 +2,8 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { ErpDatabaseState, SupplierPO, SupplierPOLine } from '../types/erp';
 import { formatNumber } from './calculations';
-import { MAINETTI_COMPANY_LOGO_DATA_URI } from './companyLogo';
+import { MAINETTI_COMPANY_LOGO_DATA_URI, fitPdfLogoBox } from './companyLogo';
+import { hexToRgbTuple, resolveCompanyIdentity, resolveErpTheme } from './themeEngine';
 
 export interface OfficialPOLineView {
   id: string;
@@ -30,6 +31,7 @@ export interface OfficialPODocumentData {
   binNo: string;
   tinNo: string;
   companyLogoDataUri: string;
+  accentRgb: [number, number, number];
   mispNo: string;
   orderNumber: string;
   orderDateFormatted: string;
@@ -78,13 +80,16 @@ const MONTHS_SHORT = [
 export function formatPoPdfDate(isoDate?: string): string {
   if (!isoDate || !isoDate.trim()) return '—';
   const clean = isoDate.trim();
-  const match = clean.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const match = clean.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
   if (match) {
-    const yy = match[1].slice(-2);
-    const monthIdx = parseInt(match[2], 10) - 1;
-    const dd = match[3];
-    const mon = MONTHS_SHORT[monthIdx] || match[2];
-    return `${dd}-${mon}-${yy}`;
+    const yyyy = match[1];
+    const mm = match[2].padStart(2, '0');
+    const dd = match[3].padStart(2, '0');
+    return `${dd}-${mm}-${yyyy}`;
+  }
+  const dmy = clean.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  if (dmy) {
+    return `${dmy[1].padStart(2, '0')}-${dmy[2].padStart(2, '0')}-${dmy[3]}`;
   }
   return clean;
 }
@@ -218,23 +223,22 @@ export function buildOfficialPODocument(
   const resolvedSupplierEmail =
     po.supplierEmail?.trim() || supMaster?.email?.trim() || '';
 
-  const rawDeliver = (po.deliverTo || '').trim();
-  const isDefaultDhamrai =
-    !rawDeliver ||
-    rawDeliver.toLowerCase().includes('vatarkhola') ||
-    rawDeliver.toLowerCase().includes('dhamrai');
+  const identity = resolveCompanyIdentity(state.settings);
+  const resolvedTheme = resolveErpTheme(state.settings.theme);
+  const accentRgb = hexToRgbTuple(resolvedTheme.primaryColor);
 
-  const deliverToAddress = isDefaultDhamrai
-    ? 'VATARKHOLA, NAOGAON BAZAR, DHAMRAI, 1350, DHAKA, BANGLADESH'
-    : rawDeliver.toUpperCase();
+  const rawDeliver = (po.deliverTo || '').trim();
+  const deliverToAddress = rawDeliver
+    ? rawDeliver.toUpperCase()
+    : identity.storeAddress.toUpperCase();
 
   const lines = po.lines.map((l) => resolveLineDetails(l, po, state));
 
   const cleanPoPart = po.poNumber.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
   const cleanSupPart = po.supplierName.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
 
-  const binNo = state.settings.binNo || '004781902-0406';
-  const tinNo = state.settings.tinNo || '565566959909';
+  const binNo = identity.binNo;
+  const tinNo = identity.tinNo;
   const conversionRate = Number(po.conversionRate) || state.settings.defaultUsdToBdtRate || 120;
   const totalUsd = Number(po.totalAmountUsd) || 0;
   const totalBdt = totalUsd * conversionRate;
@@ -242,16 +246,32 @@ export function buildOfficialPODocument(
   const vdsTdsMode: 'excluding' | 'including' =
     po.vdsTdsMode === 'including' ? 'including' : 'excluding';
 
+  const legalUpper = identity.companyName.toUpperCase();
+  const extraPoTerm = (state.settings.poTermsNote || '').trim();
+  const baseTerms = [
+    '1. Quality should be as per approved specimen/sample.',
+    '2. Challan copy with receiving signature should be attached with bill of exchange.',
+    `3. Goods to be delivered at Store, ${identity.companyName}.`,
+    '4. Require replacement within 3 days for any QC rejection.',
+    `5. Use BIN # ${binNo} For MUSOK.`,
+    `6. Use TIN # ${tinNo} for required statutory purpose.`,
+    `7. The price mentioned in this Purchase Order is ${vdsTdsMode} VDS & TDS.`,
+  ];
+  if (extraPoTerm) {
+    baseTerms.push(`8. ${extraPoTerm}`);
+  }
+
   return {
-    companyLegalName: 'MAINETTI TLA SOLUTIONS BANGLADESH PRIVATE LIMITED',
-    companyShortInvoiceName: 'MAINETTI TLA SOLUTIONS BANGLADESH PRIVATE LIMITED.',
-    officeAddressLine1: 'MOMIN NAGAR, GORAI, MIRZAPUR, TANGAIL',
-    officeAddressLine2: 'BANGLADESH',
-    officePhone: '+8802-8419621',
-    officeWebsite: 'www.mainetti.com',
+    companyLegalName: legalUpper,
+    companyShortInvoiceName: legalUpper,
+    officeAddressLine1: identity.companyAddress.toUpperCase(),
+    officeAddressLine2: identity.factoryCountry.toUpperCase(),
+    officePhone: identity.officePhone || '—',
+    officeWebsite: identity.websiteUrl || identity.officeEmail || '—',
     binNo,
     tinNo,
     companyLogoDataUri: state.settings.companyLogoDataUri || MAINETTI_COMPANY_LOGO_DATA_URI,
+    accentRgb,
     mispNo: extractMispFromPoNumber(po.poNumber),
     orderNumber: po.poNumber,
     orderDateFormatted: formatPoPdfDate(po.poDate),
@@ -263,9 +283,9 @@ export function buildOfficialPODocument(
     supplierAddress: resolvedSupplierAddress,
     supplierContact: resolvedSupplierContact,
     supplierEmail: resolvedSupplierEmail,
-    invoiceToCompany: 'MAINETTI TLA SOLUTIONS BANGLADESH PRIVATE LIMITED.',
-    invoiceToAddress: 'MOMIN NAGAR, GORAI, MIRZAPUR, TANGAIL, BANGLADESH',
-    deliverToCompany: 'MAINETTI TLA SOLUTIONS BANGLADESH PRIVATE LIMITED.',
+    invoiceToCompany: legalUpper,
+    invoiceToAddress: `${identity.companyAddress.toUpperCase()}, ${identity.factoryCountry.toUpperCase()}`,
+    deliverToCompany: legalUpper,
     deliverToAddress,
     lines,
     grandTotalQtyFormatted: formatNumber(po.totalQty || 0),
@@ -273,19 +293,11 @@ export function buildOfficialPODocument(
     conversionRate,
     grandTotalBdtFormatted: formatNumber(Math.round(totalBdt * 100) / 100),
     createdBy: po.createdBy || 'Procurement Team',
-    approvedBy: po.approvedBy || 'Authorized Signatory',
+    approvedBy: po.approvedBy || identity.authorizedSignatory,
     termsHeader:
       'Final Transaction must be done at BDT which will be finalized by both Finance Team',
     vdsTdsMode,
-    termsList: [
-      '1. Quality should be as per approved specimen/sample.',
-      '2. Challan copy with receiving signature should be attached with bill of exchange.',
-      '3. Goods to be delivered at Store, Mainetti Packaging Bangladesh Pvt Ltd.',
-      '4. Require replacement within 3 days for any QC rejection.',
-      `5. Use BIN # ${binNo} For MUSOK.`,
-      `6. Use TIN # ${tinNo} for required statutory purpose.`,
-      `7. The price mentioned in this Purchase Order is ${vdsTdsMode} VDS & TDS.`,
-    ],
+    termsList: baseTerms,
     packetLabelHeader:
       'Packet label format — must mention the following information on every packet label',
     packetLabelItems: [
@@ -311,7 +323,9 @@ function drawMainettiLogoVector(pdf: jsPDF, x: number, y: number, logoDataUri?: 
       const fmt = activeLogo.startsWith('data:image/jpeg') || activeLogo.startsWith('data:image/jpg')
         ? 'JPEG'
         : 'PNG';
-      pdf.addImage(activeLogo, fmt, x, y - 1.2, 44, 10.2);
+      const props = pdf.getImageProperties(activeLogo);
+      const { w, h } = fitPdfLogoBox(props.width, props.height, 46, 11.2);
+      pdf.addImage(activeLogo, fmt, x, y - 1.2 + (11.2 - h) / 2, w, h);
     }
   } catch {
     pdf.addImage(MAINETTI_COMPANY_LOGO_DATA_URI, 'PNG', x - 4.4, y - 3.6, 52, 11.7);
@@ -319,8 +333,9 @@ function drawMainettiLogoVector(pdf: jsPDF, x: number, y: number, logoDataUri?: 
 }
 
 function drawPageHeaderAndParties(pdf: jsPDF, doc: OfficialPODocumentData) {
-  // Top corporate crimson accent bar
-  pdf.setFillColor(158, 27, 50);
+  const [ar, ag, ab] = doc.accentRgb;
+  // Top corporate accent bar
+  pdf.setFillColor(ar, ag, ab);
   pdf.rect(10, 5.5, 190, 1.4, 'F');
 
   // Left Letterhead
@@ -338,11 +353,11 @@ function drawPageHeaderAndParties(pdf: jsPDF, doc: OfficialPODocumentData) {
   pdf.text(`Tel: ${doc.officePhone}  ·  Web: ${doc.officeWebsite}`, 10, 29.0);
   pdf.text(`BIN #: ${doc.binNo}  ·  TIN #: ${doc.tinNo}`, 10, 32.4);
 
-  // Right: Crimson PURCHASE ORDER header + clean metadata card
+  // Right: Branded PURCHASE ORDER header + clean metadata card
   const metaX = 128;
   const metaW = 72;
-  pdf.setFillColor(158, 27, 50);
-  pdf.setDrawColor(158, 27, 50);
+  pdf.setFillColor(ar, ag, ab);
+  pdf.setDrawColor(ar, ag, ab);
   pdf.roundedRect(metaX, 9.8, metaW, 7.0, 0.8, 0.8, 'F');
 
   pdf.setTextColor(255, 255, 255);
@@ -378,7 +393,7 @@ function drawPageHeaderAndParties(pdf: jsPDF, doc: OfficialPODocumentData) {
     pdf.setFont('helvetica', highlight ? 'bold' : 'normal');
     pdf.setFontSize(highlight ? 6.8 : 6.5);
     if (highlight) {
-      pdf.setTextColor(158, 27, 50);
+      pdf.setTextColor(ar, ag, ab);
     } else {
       pdf.setTextColor(15, 23, 42);
     }
@@ -400,8 +415,8 @@ function drawPageHeaderAndParties(pdf: jsPDF, doc: OfficialPODocumentData) {
     pdf.setFillColor(241, 245, 249);
     pdf.setDrawColor(203, 213, 225);
     pdf.rect(curX, partyY, colWidths[i], headerH, 'FD');
-    // Subtle crimson left tick on party header
-    pdf.setFillColor(158, 27, 50);
+    // Subtle accent left tick on party header
+    pdf.setFillColor(ar, ag, ab);
     pdf.rect(curX, partyY, 0.9, headerH, 'F');
 
     pdf.setFont('helvetica', 'bold');
@@ -573,7 +588,7 @@ export function downloadSupplierPOPdf(po: SupplierPO, state: ErpDatabaseState) {
         },
         {
           content: `$${doc.grandTotalAmountFormatted}`,
-          styles: { halign: 'right', fontStyle: 'bold', textColor: [158, 27, 50] },
+          styles: { halign: 'right', fontStyle: 'bold', textColor: doc.accentRgb },
         },
         {
           content: '',
@@ -651,7 +666,7 @@ export function downloadSupplierPOPdf(po: SupplierPO, state: ErpDatabaseState) {
   pdf.setLineWidth(0.25);
   const sigCols = [
     { x: 10, w: 54, title: 'Prepared / Issued By', sub: doc.createdBy },
-    { x: 78, w: 54, title: 'Authorized Signatory', sub: 'For Mainetti TLA Solutions BD Pvt. Ltd.' },
+    { x: 78, w: 54, title: 'Authorized Signatory', sub: `For ${doc.companyLegalName}` },
     { x: 146, w: 54, title: 'Supplier Acceptance & Seal', sub: doc.supplierName },
   ];
   for (const sc of sigCols) {

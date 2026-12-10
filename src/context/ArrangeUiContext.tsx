@@ -40,6 +40,8 @@ interface ArrangeUiContextValue {
   activeModule: ModuleKey;
   arrangeMode: boolean;
   setArrangeMode: React.Dispatch<React.SetStateAction<boolean>>;
+  fieldRulesMode: boolean;
+  setFieldRulesMode: React.Dispatch<React.SetStateAction<boolean>>;
   getOrder: <T extends string>(layoutId: string, defaults: readonly T[]) => T[];
   reorder: <T extends string>(layoutId: string, defaults: readonly T[], fromKey: T, toKey: T) => void;
   nudge: <T extends string>(layoutId: string, defaults: readonly T[], key: T, dir: -1 | 1) => void;
@@ -56,6 +58,7 @@ export const ArrangeUiProvider: React.FC<{
   children: React.ReactNode;
 }> = ({ activeModule, children }) => {
   const [arrangeMode, setArrangeMode] = useState(false);
+  const [fieldRulesMode, setFieldRulesMode] = useState(false);
   const [layouts, setLayouts] = useState<Record<string, string[]>>(() => {
     try {
       const raw = localStorage.getItem(ARRANGE_STORAGE_KEY);
@@ -164,6 +167,8 @@ export const ArrangeUiProvider: React.FC<{
       activeModule,
       arrangeMode,
       setArrangeMode,
+      fieldRulesMode,
+      setFieldRulesMode,
       getOrder,
       reorder,
       nudge,
@@ -175,6 +180,7 @@ export const ArrangeUiProvider: React.FC<{
     [
       activeModule,
       arrangeMode,
+      fieldRulesMode,
       getOrder,
       reorder,
       nudge,

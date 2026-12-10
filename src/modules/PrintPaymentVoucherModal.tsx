@@ -2,7 +2,8 @@ import React from 'react';
 import { Printer } from 'lucide-react';
 import { Modal } from '../components/ui/Modal';
 import { ErpSettings, SupplierPayment } from '../types/erp';
-import { formatCurrencyBdt } from '../utils/calculations';
+import { formatCurrencyBdt, formatDate } from '../utils/calculations';
+import { MAINETTI_COMPANY_LOGO_PATH } from '../utils/companyLogo';
 
 interface PrintPaymentVoucherModalProps {
   payment: SupplierPayment | null;
@@ -22,7 +23,7 @@ export const PrintPaymentVoucherModal: React.FC<PrintPaymentVoucherModalProps> =
       open={Boolean(payment)}
       onClose={onClose}
       title={`Payment Voucher — ${payment.voucherNumber}`}
-      subtitle={`${payment.supplierName} · ${payment.paymentDate}`}
+      subtitle={`${payment.supplierName} · ${formatDate(payment.paymentDate)}`}
       isPrintModal
       maxWidthClass="max-w-3xl"
       headerActions={
@@ -37,8 +38,17 @@ export const PrintPaymentVoucherModal: React.FC<PrintPaymentVoucherModalProps> =
       }
     >
       <div className="bg-white p-6 border border-[#E5E7EB] text-[#0F172A] space-y-2.5">
-        <div className="flex items-start justify-between border-b-2 border-[#9E1B32] pb-4">
-          <div>
+        <div className="flex items-start justify-between gap-3 border-b-2 border-[#9E1B32] pb-4">
+          <div className="space-y-1">
+            <img
+              src={settings.companyLogoDataUri || MAINETTI_COMPANY_LOGO_PATH}
+              alt={settings.companyName}
+              className={
+                settings.companyLogoDataUri
+                  ? 'h-10 max-w-[220px] w-auto object-contain object-left select-none'
+                  : 'h-10 w-auto object-contain -ml-2 select-none'
+              }
+            />
             <h1 className="text-lg font-extrabold text-[#9E1B32] uppercase tracking-tight">
               {settings.companyName}
             </h1>
@@ -52,7 +62,7 @@ export const PrintPaymentVoucherModal: React.FC<PrintPaymentVoucherModalProps> =
               Supplier Payment Voucher
             </span>
             <p className="text-sm font-mono-tabular font-bold mt-1.5">{payment.voucherNumber}</p>
-            <p className="text-xs text-[#64748B]">Date: {payment.paymentDate}</p>
+            <p className="text-xs text-[#64748B]">Date: {formatDate(payment.paymentDate)}</p>
           </div>
         </div>
 

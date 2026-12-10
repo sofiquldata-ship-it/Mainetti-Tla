@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { DateInput } from '../components/ui/DateInput';
 import {
   ArrowLeftRight,
   BookmarkCheck,
@@ -26,8 +27,10 @@ import {
 import {
   formatCurrencyBdt,
   formatCurrencyUsd,
+  formatDate,
   formatNumber,
   getNextGrnNumber,
+  isCustomerPiApproved,
 } from '../utils/calculations';
 import { exportStockLedgerToExcel } from '../utils/excel';
 import { FILTER_CONTROL_CLS, FORM_INPUT_CLS, FORM_LABEL_CLS } from '../utils/uiStyles';
@@ -74,8 +77,12 @@ export const GrnStockView: React.FC = () => {
   const [adjQty, setAdjQty] = useState('0');
   const [adjReason, setAdjReason] = useState('');
 
-  // Stock Reservation Form state
-  const [resPiNumber, setResPiNumber] = useState(state.customerPIs[0]?.piNumber || '');
+  // Stock Reservation Form state (Approved PIs only)
+  const approvedPIs = useMemo(
+    () => state.customerPIs.filter(isCustomerPiApproved),
+    [state.customerPIs]
+  );
+  const [resPiNumber, setResPiNumber] = useState(approvedPIs[0]?.piNumber || '');
   const [resSkuErp, setResSkuErp] = useState('');
   const [resQty, setResQty] = useState('0');
 
@@ -222,6 +229,11 @@ export const GrnStockView: React.FC = () => {
     e.preventDefault();
     if (!can('Create')) {
       notify('Permission denied.', 'error');
+      return;
+    }
+    const targetPi = approvedPIs.find((p) => p.piNumber === resPiNumber);
+    if (!targetPi) {
+      notify('Select an Approved Customer PI before reserving stock.', 'error');
       return;
     }
     const qtyNum = Number(resQty) || 0;
@@ -381,7 +393,7 @@ export const GrnStockView: React.FC = () => {
         <div>
           <p className="font-mono-tabular font-bold text-[#9E1B32]">{r.grnNumber}</p>
           <p className="text-[11px] text-[#64748B]">
-            {r.receiveDate} · {r.warehouseName || 'Dhamrai Central Store'}
+            {formatDate(r.receiveDate)} · {r.warehouseName || 'Dhamrai Central Store'}
           </p>
         </div>
       ),
@@ -794,7 +806,7 @@ export const GrnStockView: React.FC = () => {
             rowKey={(m) => m.id}
             searchPlaceholder="Search date, warehouse, doc, PI, SKU..."
             searchFilter={(m, q) =>
-              `${m.transactionDate} ${m.warehouse} ${m.transactionType} ${m.referenceDoc} ${m.piNumber} ${m.productCodeErp} ${m.createdBy}`
+              `${formatDate(m.transactionDate, '')} ${m.transactionDate} ${m.warehouse} ${m.transactionType} ${m.referenceDoc} ${m.piNumber} ${m.productCodeErp} ${m.createdBy}`
                 .toLowerCase()
                 .includes(q)
             }
@@ -803,7 +815,7 @@ export const GrnStockView: React.FC = () => {
                 key: 'date',
                 header: 'Date',
                 sortValue: (m) => m.transactionDate,
-                render: (m) => <span className="font-mono-tabular text-xs">{m.transactionDate}</span>,
+                render: (m) => <span className="font-mono-tabular text-xs">{formatDate(m.transactionDate)}</span>,
               },
               {
                 key: 'warehouse',
@@ -899,11 +911,15 @@ export const GrnStockView: React.FC = () => {
                               onChange={(e) => setResPiNumber(e.target.value)}
                               className={inputCls}
                             >
-                              {state.customerPIs.map((pi) => (
-                                <option key={pi.id} value={pi.piNumber}>
-                                  {pi.piNumber} ({pi.customerName})
-                                </option>
-                              ))}
+                              {approvedPIs.length === 0 ? (
+                                <option value="">-- No Approved PIs --</option>
+                              ) : (
+                                approvedPIs.map((pi) => (
+                                  <option key={pi.id} value={pi.piNumber}>
+                                    {pi.piNumber} ({pi.customerName})
+                                  </option>
+                                ))
+                              )}
                             </select>
                           ),
                         },
@@ -1163,11 +1179,10 @@ export const GrnStockView: React.FC = () => {
                 key: 'receiveDate',
                 label: 'Receive Date *',
                 render: () => (
-                  <input
-                    type="date"
+                  <DateInput
                     required
                     value={receiveDate}
-                    onChange={(e) => setReceiveDate(e.target.value)}
+                    onChange={setReceiveDate}
                     className={inputCls}
                   />
                 ),

@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { DateInput } from '../components/ui/DateInput';
 import { ArrowRightCircle, Check, Lock, Plus, Sparkles, Trash2, X } from 'lucide-react';
 import { ArrangeableBlockGrid, ArrangeableFieldGrid } from '../components/ui/ArrangeableGrid';
 import { DataColumn, DataTable } from '../components/ui/DataTable';
@@ -11,9 +12,11 @@ import {
   canChangePiSupplier,
   formatCurrencyBdt,
   formatCurrencyUsd,
+  formatDate,
   formatNumber,
   getAvailableStockForPILine,
   getNextPRNumber,
+  isCustomerPiApproved,
 } from '../utils/calculations';
 import { FORM_INPUT_CLS } from '../utils/uiStyles';
 
@@ -39,8 +42,13 @@ export const PurchaseReqView: React.FC<PurchaseReqViewProps> = ({ onNavigate }) 
     [state.purchaseRequisitions, state.settings.documentNumbers.financialYear]
   );
 
-  const [selectedPiId, setSelectedPiId] = useState<string>(state.customerPIs[0]?.id || '');
-  const [selectedLineId, setSelectedLineId] = useState<string>(state.customerPIs[0]?.lines[0]?.id || '');
+  const approvedPIs = useMemo(
+    () => state.customerPIs.filter(isCustomerPiApproved),
+    [state.customerPIs]
+  );
+
+  const [selectedPiId, setSelectedPiId] = useState<string>(approvedPIs[0]?.id || '');
+  const [selectedLineId, setSelectedLineId] = useState<string>(approvedPIs[0]?.lines[0]?.id || '');
   const [requiredDate, setRequiredDate] = useState('2026-11-22');
   const [preferredSupplier, setPreferredSupplier] = useState('');
   const [remarks, setRemarks] = useState('');
@@ -51,8 +59,8 @@ export const PurchaseReqView: React.FC<PurchaseReqViewProps> = ({ onNavigate }) 
   );
 
   const selectedPi = useMemo(
-    () => state.customerPIs.find((p) => p.id === selectedPiId),
-    [state.customerPIs, selectedPiId]
+    () => approvedPIs.find((p) => p.id === selectedPiId),
+    [approvedPIs, selectedPiId]
   );
 
   const selectedLine = useMemo(
@@ -94,7 +102,11 @@ export const PurchaseReqView: React.FC<PurchaseReqViewProps> = ({ onNavigate }) 
       return;
     }
     if (!selectedPi || !selectedLine) {
-      notify('Select a Customer PI and SKU line first.', 'error');
+      notify('Select an Approved Customer PI and SKU line first.', 'error');
+      return;
+    }
+    if (!isCustomerPiApproved(selectedPi)) {
+      notify(`Blocked: PI ${selectedPi.piNumber} is "${selectedPi.status}". Approve the PI first.`, 'error');
       return;
     }
     if (!resolvedSupplier) {
@@ -199,7 +211,7 @@ export const PurchaseReqView: React.FC<PurchaseReqViewProps> = ({ onNavigate }) 
       render: (r) => (
         <div>
           <p className="font-mono-tabular font-bold text-[#9E1B32]">{r.prNumber}</p>
-          <p className="text-[11px] text-[#64748B]">{r.prDate} · Due {r.requiredDate}</p>
+          <p className="text-[11px] text-[#64748B]">{formatDate(r.prDate)} · Due {formatDate(r.requiredDate)}</p>
         </div>
       ),
     },
@@ -368,17 +380,21 @@ export const PurchaseReqView: React.FC<PurchaseReqViewProps> = ({ onNavigate }) 
                             onChange={(e) => {
                               const nextId = e.target.value;
                               setSelectedPiId(nextId);
-                              const pi = state.customerPIs.find((p) => p.id === nextId);
+                              const pi = approvedPIs.find((p) => p.id === nextId);
                               setSelectedLineId(pi?.lines[0]?.id || '');
                               setPreferredSupplier('');
                             }}
                             className={inputCls}
                           >
-                            {state.customerPIs.map((pi) => (
-                              <option key={pi.id} value={pi.id}>
-                                {pi.piNumber} · {pi.customerName}
-                              </option>
-                            ))}
+                            {approvedPIs.length === 0 ? (
+                              <option value="">-- No Approved Customer PIs Available --</option>
+                            ) : (
+                              approvedPIs.map((pi) => (
+                                <option key={pi.id} value={pi.id}>
+                                  {pi.piNumber} · {pi.customerName}
+                                </option>
+                              ))
+                            )}
                           </select>
                         ),
                       },
@@ -406,10 +422,9 @@ export const PurchaseReqView: React.FC<PurchaseReqViewProps> = ({ onNavigate }) 
                         key: 'requiredDate',
                         label: 'Required Delivery Date',
                         render: () => (
-                          <input
-                            type="date"
+                          <DateInput
                             value={requiredDate}
-                            onChange={(e) => setRequiredDate(e.target.value)}
+                            onChange={setRequiredDate}
                             className={inputCls}
                           />
                         ),

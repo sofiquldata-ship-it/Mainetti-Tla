@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { DateInput } from '../components/ui/DateInput';
 import { ArrowRight, Filter, RotateCcw } from 'lucide-react';
 import { KpiCard } from '../components/ui/KpiCard';
 import { StatusBadge, getToneForStatus } from '../components/ui/StatusBadge';
@@ -8,7 +9,9 @@ import {
   computeAgingDays,
   formatCurrencyBdt,
   formatCurrencyUsd,
+  formatDate,
   formatNumber,
+  isCustomerPiApproved,
 } from '../utils/calculations';
 import { FILTER_CONTROL_CLS, FORM_LABEL_CLS } from '../utils/uiStyles';
 import { ArrangeableBlockGrid, ArrangeableFieldGrid } from '../components/ui/ArrangeableGrid';
@@ -71,12 +74,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
     return Array.from(s).sort();
   }, [state.priceBook, state.supplierPOs]);
 
+  const approvedPIs = useMemo(
+    () => state.customerPIs.filter(isCustomerPiApproved),
+    [state.customerPIs]
+  );
+
+  const unapprovedPiNumbers = useMemo(
+    () =>
+      new Set(
+        state.customerPIs.filter((pi) => !isCustomerPiApproved(pi)).map((pi) => pi.piNumber)
+      ),
+    [state.customerPIs]
+  );
+
   const uniqueProducts = useMemo(() => {
     const s = new Set<string>();
     state.artworks.forEach((a) => s.add(a.productCode));
-    state.customerPIs.forEach((pi) => pi.lines.forEach((l) => s.add(l.productCode)));
+    approvedPIs.forEach((pi) => pi.lines.forEach((l) => s.add(l.productCode)));
     return Array.from(s).sort();
-  }, [state.artworks, state.customerPIs]);
+  }, [state.artworks, approvedPIs]);
 
   const inDateRange = (dateStr: string) => {
     if (!dateStr) return true;
@@ -85,9 +101,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
     return true;
   };
 
-  // Filtered datasets
+  // Filtered datasets (Approved / active PIs only)
   const filteredPIs = useMemo(() => {
-    return state.customerPIs.filter((pi) => {
+    return approvedPIs.filter((pi) => {
       if (!inDateRange(pi.piDate)) return false;
       if (retailerFilter !== 'ALL' && pi.retailer !== retailerFilter) return false;
       if (customerFilter !== 'ALL' && pi.customerName !== customerFilter) return false;
@@ -105,10 +121,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
       }
       return true;
     });
-  }, [state.customerPIs, state.supplierPOs, fromDate, toDate, retailerFilter, customerFilter, supplierFilter, productFilter]);
+  }, [approvedPIs, state.supplierPOs, fromDate, toDate, retailerFilter, customerFilter, supplierFilter, productFilter]);
 
   const filteredPOs = useMemo(() => {
     return state.supplierPOs.filter((po) => {
+      if (po.piNumber && unapprovedPiNumbers.has(po.piNumber)) return false;
       if (!inDateRange(po.poDate)) return false;
       if (retailerFilter !== 'ALL' && po.retailer !== retailerFilter) return false;
       if (supplierFilter !== 'ALL' && po.supplierName !== supplierFilter) return false;
@@ -116,25 +133,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
         return false;
       }
       if (customerFilter !== 'ALL') {
-        const linkedPi = state.customerPIs.find((pi) => pi.piNumber === po.piNumber);
+        const linkedPi = approvedPIs.find((pi) => pi.piNumber === po.piNumber);
         if (!linkedPi || linkedPi.customerName !== customerFilter) return false;
       }
       return true;
     });
-  }, [state.supplierPOs, state.customerPIs, fromDate, toDate, retailerFilter, supplierFilter, customerFilter, productFilter]);
+  }, [state.supplierPOs, approvedPIs, unapprovedPiNumbers, fromDate, toDate, retailerFilter, supplierFilter, customerFilter, productFilter]);
 
   const filteredStock = useMemo(() => {
     return stockLedger.filter((row) => {
+      if (row.piNumber && unapprovedPiNumbers.has(row.piNumber)) return false;
       if (retailerFilter !== 'ALL' && row.retailer !== retailerFilter) return false;
       if (supplierFilter !== 'ALL' && row.supplierName !== supplierFilter) return false;
       if (productFilter !== 'ALL' && row.productCode !== productFilter) return false;
       if (customerFilter !== 'ALL') {
-        const linkedPi = state.customerPIs.find((pi) => pi.piNumber === row.piNumber);
+        const linkedPi = approvedPIs.find((pi) => pi.piNumber === row.piNumber);
         if (!linkedPi || linkedPi.customerName !== customerFilter) return false;
       }
       return true;
     });
-  }, [stockLedger, state.customerPIs, retailerFilter, supplierFilter, customerFilter, productFilter]);
+  }, [stockLedger, approvedPIs, unapprovedPiNumbers, retailerFilter, supplierFilter, customerFilter, productFilter]);
 
   const filteredBills = useMemo(() => {
     return state.supplierBills.filter((b) => {
@@ -143,21 +161,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
       if (retailerFilter !== 'ALL' || customerFilter !== 'ALL' || productFilter !== 'ALL') {
         const po = state.supplierPOs.find((p) => p.id === b.poId || p.poNumber === b.poNumber);
         if (!po) return false;
+        if (po.piNumber && unapprovedPiNumbers.has(po.piNumber)) return false;
         if (retailerFilter !== 'ALL' && po.retailer !== retailerFilter) return false;
         if (productFilter !== 'ALL' && !po.lines.some((l) => l.productCode === productFilter)) {
           return false;
         }
         if (customerFilter !== 'ALL') {
-          const pi = state.customerPIs.find((p) => p.piNumber === po.piNumber);
+          const pi = approvedPIs.find((p) => p.piNumber === po.piNumber);
           if (!pi || pi.customerName !== customerFilter) return false;
         }
       }
       return true;
     });
-  }, [state.supplierBills, state.supplierPOs, state.customerPIs, fromDate, toDate, supplierFilter, retailerFilter, customerFilter, productFilter]);
+  }, [state.supplierBills, state.supplierPOs, approvedPIs, unapprovedPiNumbers, fromDate, toDate, supplierFilter, retailerFilter, customerFilter, productFilter]);
 
   const filteredChallans = useMemo(() => {
     return state.deliveryChallans.filter((c) => {
+      if (c.piNumber && unapprovedPiNumbers.has(c.piNumber)) return false;
       if (retailerFilter !== 'ALL' && c.retailer !== retailerFilter) return false;
       if (customerFilter !== 'ALL' && c.customerName !== customerFilter) return false;
       if (productFilter !== 'ALL' && !c.lines.some((l) => l.productCode === productFilter)) {
@@ -171,7 +191,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
       }
       return true;
     });
-  }, [state.deliveryChallans, state.supplierPOs, retailerFilter, customerFilter, supplierFilter, productFilter]);
+  }, [state.deliveryChallans, state.supplierPOs, unapprovedPiNumbers, retailerFilter, customerFilter, supplierFilter, productFilter]);
 
   // 8 Dynamic KPI Computations
   const kpis = useMemo(() => {
@@ -335,11 +355,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
                   label: 'From Date',
                   labelClassName: FORM_LABEL_CLS,
                   render: () => (
-                    <input
-                      type="date"
+                    <DateInput
                       value={fromDate}
-                      onChange={(e) => {
-                        setFromDate(e.target.value);
+                      onChange={(val) => {
+                        setFromDate(val);
                         setPreset('all');
                       }}
                       className={`${FILTER_CONTROL_CLS} w-full min-w-0 px-2`}
@@ -351,11 +370,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
                   label: 'To Date',
                   labelClassName: FORM_LABEL_CLS,
                   render: () => (
-                    <input
-                      type="date"
+                    <DateInput
                       value={toDate}
-                      onChange={(e) => {
-                        setToDate(e.target.value);
+                      onChange={(val) => {
+                        setToDate(val);
                         setPreset('all');
                       }}
                       className={`${FILTER_CONTROL_CLS} w-full min-w-0 px-2`}
@@ -964,7 +982,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
                                       {ch.challanNo}
                                     </span>
                                     <span className="text-xs text-[#64748B]">
-                                      · {ch.deliveryDate}
+                                      · {formatDate(ch.deliveryDate)}
                                     </span>
                                   </div>
                                   <p className="text-xs font-semibold text-[#0F172A] truncate mt-0.5">

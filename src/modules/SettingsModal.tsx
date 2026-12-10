@@ -1,10 +1,11 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Download,
   FileSpreadsheet,
   Plus,
   RefreshCw,
   Save,
+  SlidersHorizontal,
   Upload,
 } from 'lucide-react';
 import { Modal } from '../components/ui/Modal';
@@ -16,21 +17,25 @@ import {
   getNextCustomerCode,
 } from '../utils/calculations';
 import { exportFullBackupJson, parseMasterExcelFile } from '../utils/excel';
-import { MAINETTI_COMPANY_LOGO_PATH } from '../utils/companyLogo';
+import { MAINETTI_COMPANY_LOGO_PATH, normalizeUploadedLogoDataUrl } from '../utils/companyLogo';
 import { FORM_INPUT_CLS, FORM_LABEL_CLS } from '../utils/uiStyles';
 
 interface SettingsModalProps {
   open: boolean;
   onClose: () => void;
+  onOpenFullAppSettings?: () => void;
 }
 
-export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) => {
+export const SettingsModal: React.FC<SettingsModalProps> = ({
+  open,
+  onClose,
+  onOpenFullAppSettings,
+}) => {
   const {
     state,
     updateSettings,
     addCustomer,
     restoreFullBackup,
-    resetToSeedData,
     importArtworks,
     importPriceBook,
     notify,
@@ -40,29 +45,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
   const excelFileRef = useRef<HTMLInputElement>(null);
   const logoFileRef = useRef<HTMLInputElement>(null);
 
-  const handleUploadCompanyLogo = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleUploadCompanyLogo = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        updateSettings({
-          ...state.settings,
-          companyLogoDataUri: reader.result,
-        });
-        notify('Company logo saved! It will appear on all PO Prints and PDFs.', 'success');
-      }
-    };
-    reader.readAsDataURL(file);
     e.target.value = '';
+    if (!file) return;
+    try {
+      const normalizedUri = await normalizeUploadedLogoDataUrl(file);
+      updateSettings({
+        ...state.settings,
+        companyLogoDataUri: normalizedUri,
+      });
+      notify(
+        'Company logo updated across the ERP.',
+        'success'
+      );
+    } catch {
+      notify('Could not read uploaded logo image.', 'error');
+    }
   };
 
   const [usdRate, setUsdRate] = useState(String(state.settings.defaultUsdToBdtRate));
   const [vatRate, setVatRate] = useState(String(state.settings.defaultVatRatePct));
+
+  useEffect(() => {
+    if (!open) return;
+    setUsdRate(String(state.settings.defaultUsdToBdtRate));
+    setVatRate(String(state.settings.defaultVatRatePct));
+  }, [open, state.settings.defaultUsdToBdtRate, state.settings.defaultVatRatePct]);
+
   const [newCustomerName, setNewCustomerName] = useState('');
   const [newCustomerAddr, setNewCustomerAddr] = useState('');
   const [newCustomerBin, setNewCustomerBin] = useState('');
-  const [confirmReset, setConfirmReset] = useState(false);
 
   const handleSaveRates = (e: React.FormEvent) => {
     e.preventDefault();
@@ -107,11 +120,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
       const text = await file.text();
       const parsed = JSON.parse(text) as ErpDatabaseState;
       if (!parsed.artworks || !parsed.priceBook || !parsed.settings) {
-        notify('Invalid Mainetti ERP JSON backup structure.', 'error');
+        notify('Invalid ERP JSON backup structure.', 'error');
         return;
       }
-      restoreFullBackup(parsed);
-      onClose();
+      const res = await restoreFullBackup(parsed);
+      if (res.ok) {
+        onClose();
+      }
     } catch {
       notify('Could not parse JSON backup file.', 'error');
     } finally {
@@ -244,20 +259,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
     <Modal
       open={open}
       onClose={onClose}
-      title="Settings, Master Excel Import & Local DB Backup"
-      subtitle="Namespace: localStorage['mainetti_tla_erp_v1']"
+      title="Quick Settings & Backup"
       maxWidthClass="max-w-3xl"
     >
       <div className="space-y-2.5 text-xs">
+        {onOpenFullAppSettings && (
+          <div className="rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] p-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+            <div>
+              <p className="text-xs font-bold text-[#0F172A]">
+                Company Info, Logo &amp; Theme
+              </p>
+              <p className="text-[11px] text-[#64748B]">
+                Manage legal details, colors, document prefixes &amp; company reset.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenFullAppSettings}
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#9E1B32] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#7D1527] whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>Open App Settings</span>
+            </button>
+          </div>
+        )}
         {/* Company Logo Upload Section */}
         <div className="rounded-xl border border-[#CBD5E1] bg-white p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-bold text-[#0F172A]">
-                Company Logo (PO Print &amp; PDF Letterhead)
+                Company Logo
               </h3>
               <p className="text-[11px] text-[#64748B]">
-                Upload your company logo (PNG / JPG). It automatically appears on Official PO Prints &amp; Downloaded PDFs.
+                PNG, JPG, WEBP or SVG used across navigation and print documents.
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -284,7 +318,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                       ...state.settings,
                       companyLogoDataUri: undefined,
                     });
-                    notify('Reverted to default Mainetti logo.', 'info');
+                    notify('Reverted to default company logo.', 'info');
                   }}
                   className="inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-semibold text-[#475569] hover:bg-[#F1F5F9] cursor-pointer"
                 >
@@ -309,7 +343,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
         {/* Backup & Restore Actions */}
         <div className="rounded-xl border border-[#E5E7EB] bg-[#FAFAFA] p-4 space-y-3">
           <h3 className="text-sm font-bold text-[#0F172A]">
-            Database Backup, Restore & Excel Import
+            Backup, Restore &amp; Excel Import
           </h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <button
@@ -355,41 +389,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
               className="hidden"
               onChange={handleImportExcel}
             />
-
-            {!confirmReset ? (
-              <button
-                type="button"
-                onClick={() => setConfirmReset(true)}
-                className="flex items-center justify-center gap-2 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-4 py-2.5 text-xs font-semibold text-[#991B1B] hover:bg-[#FEE2E2]"
-              >
-                <RefreshCw className="h-4 w-4" />
-                <span>Reset to Seed Data</span>
-              </button>
-            ) : (
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    resetToSeedData();
-                    setConfirmReset(false);
-                    onClose();
-                  }}
-                  className="flex-1 rounded-lg bg-[#DC2626] px-3 py-2.5 text-xs font-bold text-white hover:bg-[#B91C1C]"
-                >
-                  Confirm Reset
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmReset(false)}
-                  className="rounded-lg border border-[#CBD5E1] bg-white px-3 py-2.5 text-xs font-semibold text-[#334155]"
-                >
-                  Cancel
-                </button>
-              </div>
-            )}
           </div>
           <p className="text-[11px] text-[#64748B]">
-            Excel Import supports sheets exported from Artwork Master or Supplier Price Book (`.xlsx`).
+            Supports Artwork Master or Supplier Price Book (.xlsx).
           </p>
         </div>
 
@@ -399,7 +401,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
           className="rounded-xl border border-[#E5E7EB] bg-white p-4 space-y-3"
         >
           <h3 className="text-sm font-bold text-[#0F172A]">
-            Global Finance & Statutory Defaults
+            Finance Defaults
           </h3>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
             <div>

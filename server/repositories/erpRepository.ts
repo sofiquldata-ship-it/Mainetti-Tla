@@ -1,4 +1,4 @@
-import {
+import type {
   ApprovalHistoryEntry,
   ApprovalLimitConfig,
   ArtworkItem,
@@ -38,8 +38,8 @@ import {
   SupplierPaymentAllocation,
   VehicleMaster,
   WarehouseMaster,
-} from '../../src/types/erp';
-import { getSqlPool, sql } from '../db/sqlServer';
+} from '../../src/types/erp.ts';
+import { getSqlPool, sql } from '../db/sqlServer.ts';
 
 const str = (v: unknown, fallback = ''): string =>
   v === null || v === undefined ? fallback : String(v);
@@ -96,9 +96,12 @@ export async function upsertCustomerInSql(
     .execute('erp.usp_Master_UpsertCustomer');
 }
 
-export async function deleteCustomerInSql(id: string): Promise<void> {
-  const pool = await getSqlPool();
-  await pool.request().input('Id', sql.NVarChar(64), id).execute('erp.usp_Master_DeleteCustomer');
+export async function deleteCustomerInSql(
+  id: string,
+  txOrPool?: sql.Transaction | sql.ConnectionPool
+): Promise<void> {
+  const target = txOrPool ?? (await getSqlPool());
+  await target.request().input('Id', sql.NVarChar(64), id).execute('erp.usp_Master_DeleteCustomer');
 }
 
 export async function upsertRetailerInSql(
@@ -119,9 +122,12 @@ export async function upsertRetailerInSql(
     .execute('erp.usp_Master_UpsertRetailer');
 }
 
-export async function deleteRetailerInSql(id: string): Promise<void> {
-  const pool = await getSqlPool();
-  await pool.request().input('Id', sql.NVarChar(64), id).execute('erp.usp_Master_DeleteRetailer');
+export async function deleteRetailerInSql(
+  id: string,
+  txOrPool?: sql.Transaction | sql.ConnectionPool
+): Promise<void> {
+  const target = txOrPool ?? (await getSqlPool());
+  await target.request().input('Id', sql.NVarChar(64), id).execute('erp.usp_Master_DeleteRetailer');
 }
 
 export async function upsertSupplierInSql(
@@ -154,9 +160,12 @@ export async function upsertSupplierInSql(
     .execute('erp.usp_Master_UpsertSupplier');
 }
 
-export async function deleteSupplierInSql(id: string): Promise<void> {
-  const pool = await getSqlPool();
-  await pool.request().input('Id', sql.NVarChar(64), id).execute('erp.usp_Master_DeleteSupplier');
+export async function deleteSupplierInSql(
+  id: string,
+  txOrPool?: sql.Transaction | sql.ConnectionPool
+): Promise<void> {
+  const target = txOrPool ?? (await getSqlPool());
+  await target.request().input('Id', sql.NVarChar(64), id).execute('erp.usp_Master_DeleteSupplier');
 }
 
 export async function upsertWarehouseInSql(
@@ -177,9 +186,12 @@ export async function upsertWarehouseInSql(
     .execute('erp.usp_Master_UpsertWarehouse');
 }
 
-export async function deleteWarehouseInSql(id: string): Promise<void> {
-  const pool = await getSqlPool();
-  await pool.request().input('Id', sql.NVarChar(64), id).execute('erp.usp_Master_DeleteWarehouse');
+export async function deleteWarehouseInSql(
+  id: string,
+  txOrPool?: sql.Transaction | sql.ConnectionPool
+): Promise<void> {
+  const target = txOrPool ?? (await getSqlPool());
+  await target.request().input('Id', sql.NVarChar(64), id).execute('erp.usp_Master_DeleteWarehouse');
 }
 
 export async function upsertVehicleInSql(
@@ -202,9 +214,12 @@ export async function upsertVehicleInSql(
     .execute('erp.usp_Master_UpsertVehicle');
 }
 
-export async function deleteVehicleInSql(id: string): Promise<void> {
-  const pool = await getSqlPool();
-  await pool.request().input('Id', sql.NVarChar(64), id).execute('erp.usp_Master_DeleteVehicle');
+export async function deleteVehicleInSql(
+  id: string,
+  txOrPool?: sql.Transaction | sql.ConnectionPool
+): Promise<void> {
+  const target = txOrPool ?? (await getSqlPool());
+  await target.request().input('Id', sql.NVarChar(64), id).execute('erp.usp_Master_DeleteVehicle');
 }
 
 export async function upsertProductOptionInSql(
@@ -225,9 +240,15 @@ export async function upsertProductOptionInSql(
     .execute('erp.usp_Master_UpsertProductOption');
 }
 
-export async function deleteProductOptionInSql(id: string): Promise<void> {
-  const pool = await getSqlPool();
-  await pool.request().input('Id', sql.NVarChar(64), id).execute('erp.usp_Master_DeleteProductOption');
+export async function deleteProductOptionInSql(
+  id: string,
+  txOrPool?: sql.Transaction | sql.ConnectionPool
+): Promise<void> {
+  const target = txOrPool ?? (await getSqlPool());
+  await target
+    .request()
+    .input('Id', sql.NVarChar(64), id)
+    .execute('erp.usp_Master_DeleteProductOption');
 }
 
 export async function upsertProductArtworkInSql(
@@ -280,19 +301,146 @@ export async function upsertProductArtworkInSql(
     .execute('erp.usp_Master_UpsertProductArtwork');
 }
 
-export async function deleteProductArtworkInSql(id: string): Promise<void> {
-  const pool = await getSqlPool();
-  await pool
+export async function deleteProductArtworkInSql(
+  id: string,
+  txOrPool?: sql.Transaction | sql.ConnectionPool
+): Promise<void> {
+  const target = txOrPool ?? (await getSqlPool());
+  await target
     .request()
     .input('Id', sql.NVarChar(64), id)
     .execute('erp.usp_Master_DeleteProductArtwork');
 }
 
+const SUPER_ADMIN_ROLE = 'Super Admin';
+
+class PriceBookGuardError extends Error {
+  status: number;
+  errorCode: 'PRICE_APPROVAL_REQUIRED';
+  constructor(message: string) {
+    super(message);
+    this.name = 'PriceBookGuardError';
+    this.status = 409;
+    this.errorCode = 'PRICE_APPROVAL_REQUIRED';
+  }
+}
+
+function hasSqlPriceBookPriceChanged(
+  existing: Record<string, unknown>,
+  incoming: PriceBookItem
+): boolean {
+  const normU = (v: unknown, fb = '') => str(v, fb).trim().toUpperCase();
+  const numDiff = (a: unknown, b: number, eps = 0.000001) => Math.abs(num(a) - b) > eps;
+
+  if (normU(existing.InputCurrency, 'BDT') !== normU(incoming.inputCurrency, 'BDT')) return true;
+  if (normU(existing.TaxMode, 'Inclusive') !== normU(incoming.taxMode, 'Inclusive')) return true;
+  if (numDiff(existing.BuyingPriceInVatTds, num(incoming.buyingPriceInVatTds))) return true;
+  if (numDiff(existing.ConversionRate, num(incoming.conversionRate, 120), 0.0001)) return true;
+  if (numDiff(existing.VatRatePct, num(incoming.vatRatePct, 15), 0.001)) return true;
+  if (numDiff(existing.TdsRatePct, num(incoming.tdsRatePct, 5), 0.001)) return true;
+  if (numDiff(existing.VdsRatePct, num(incoming.vdsRatePct, 10), 0.001)) return true;
+  if (numDiff(existing.NetBuyingPriceBdt, num(incoming.netBuyingPriceBdt), 0.0001)) return true;
+  if (numDiff(existing.NetPoUnitPriceUsd, num(incoming.netPoUnitPriceUsd), 0.000001)) return true;
+  if (numDiff(existing.SellingPriceUsd, num(incoming.sellingPriceUsd), 0.000001)) return true;
+  return false;
+}
+
+async function verifySqlSuperAdminUser(
+  target: sql.Transaction | sql.ConnectionPool,
+  userName: string,
+  claimedRole: string
+): Promise<boolean> {
+  if (claimedRole.trim() !== SUPER_ADMIN_ROLE) return false;
+  const usersCountRes = await target
+    .request()
+    .query('SELECT COUNT(1) AS Cnt FROM erp.Sys_Users WHERE Status = N\'Active\'');
+  if (num(usersCountRes.recordset[0]?.Cnt) === 0) {
+    return true;
+  }
+  const userRes = await target
+    .request()
+    .input('FullName', sql.NVarChar(150), userName.trim())
+    .query(`
+      SELECT TOP 1 RoleName
+      FROM erp.Sys_Users
+      WHERE FullName = @FullName AND Status = N'Active'
+    `);
+  if (!userRes.recordset[0]) return false;
+  return str(userRes.recordset[0].RoleName).trim() === SUPER_ADMIN_ROLE;
+}
+
+async function hasValidPriceApprovalAudit(
+  target: sql.Transaction | sql.ConnectionPool,
+  pbId: string,
+  logs?: AuditLogEntry[]
+): Promise<boolean> {
+  if (!logs || logs.length === 0) return false;
+  for (const log of logs) {
+    if (log.action !== 'PRICE_CHANGE_APPROVED') continue;
+    let matchesPb = str(log.documentRef).trim() === pbId;
+    if (!matchesPb) {
+      const raw = str(log.details);
+      const sIdx = raw.indexOf('[PB_META_JSON]');
+      const eIdx = raw.indexOf('[/PB_META_JSON]');
+      if (sIdx !== -1 && eIdx > sIdx) {
+        try {
+          const meta = JSON.parse(raw.slice(sIdx + '[PB_META_JSON]'.length, eIdx)) as {
+            pbId?: string;
+            eventType?: string;
+          };
+          if (meta.pbId === pbId && meta.eventType === 'PRICE_CHANGE_APPROVED') {
+            matchesPb = true;
+          }
+        } catch {
+          // Ignore malformed metadata
+        }
+      }
+    }
+    if (!matchesPb) continue;
+    const isSuperAdmin = await verifySqlSuperAdminUser(
+      target,
+      str(log.userName),
+      str(log.userRole)
+    );
+    if (isSuperAdmin) return true;
+  }
+  return false;
+}
+
 export async function upsertPriceBookInSql(
   p: PriceBookItem,
-  txOrPool?: sql.Transaction | sql.ConnectionPool
+  txOrPool?: sql.Transaction | sql.ConnectionPool,
+  options?: { pendingAuditLogs?: AuditLogEntry[]; skipPriceApprovalGuard?: boolean }
 ): Promise<void> {
   const target = txOrPool ?? (await getSqlPool());
+
+  if (!options?.skipPriceApprovalGuard) {
+    const existingRes = await target
+      .request()
+      .input('Id', sql.NVarChar(64), str(p.id))
+      .query(`
+        SELECT TOP 1
+          InputCurrency, TaxMode, BuyingPriceInVatTds, ConversionRate,
+          VatRatePct, TdsRatePct, VdsRatePct, NetBuyingPriceBdt,
+          NetPoUnitPriceUsd, SellingPriceUsd
+        FROM erp.Master_SupplierPriceBook
+        WHERE Id = @Id
+      `);
+    const existingRow = existingRes.recordset[0] as Record<string, unknown> | undefined;
+    if (existingRow && hasSqlPriceBookPriceChanged(existingRow, p)) {
+      const approved = await hasValidPriceApprovalAudit(
+        target,
+        str(p.id),
+        options?.pendingAuditLogs
+      );
+      if (!approved) {
+        throw new PriceBookGuardError(
+          `Only Super Admin can approve Supplier Price Book price changes for ${str(p.productCode)} (${str(p.supplierName)}). Submit a Price Change Request for Super Admin approval.`
+        );
+      }
+    }
+  }
+
   await target
     .request()
     .input('Id', sql.NVarChar(64), str(p.id))
@@ -339,16 +487,19 @@ export async function upsertPriceBookInSql(
     .execute('erp.usp_Master_UpsertPriceBook');
 }
 
-export async function deletePriceBookInSql(id: string): Promise<void> {
-  const pool = await getSqlPool();
-  await pool.request().input('Id', sql.NVarChar(64), id).execute('erp.usp_Master_DeletePriceBook');
+export async function deletePriceBookInSql(
+  id: string,
+  txOrPool?: sql.Transaction | sql.ConnectionPool
+): Promise<void> {
+  const target = txOrPool ?? (await getSqlPool());
+  await target.request().input('Id', sql.NVarChar(64), id).execute('erp.usp_Master_DeletePriceBook');
 }
 
 // ============================================================================
 // LOAD COMPLETE ERP STATE FROM ALL 40 NORMALIZED SQL SERVER TABLES
 // ============================================================================
 
-export async function loadFullErpStateFromSql(): Promise<ErpDatabaseState | null> {
+export async function loadFullErpStateFromSql(): Promise<ErpDatabaseState> {
   const pool = await getSqlPool();
 
   const [
@@ -423,19 +574,26 @@ export async function loadFullErpStateFromSql(): Promise<ErpDatabaseState | null
     pool.request().query('SELECT * FROM erp.Trans_CustomerReceipt_Allocations ORDER BY AllocationRowId'),
     pool.request().query('SELECT * FROM erp.Sys_Users ORDER BY FullName'),
     pool.request().query('SELECT * FROM erp.Sys_ApprovalLimits ORDER BY DocumentType'),
-    pool.request().query('SELECT TOP 250 * FROM erp.Sys_AuditLogs ORDER BY Timestamp DESC'),
+    pool.request().query(`
+      SELECT *
+      FROM erp.Sys_AuditLogs
+      WHERE ModuleName IN (
+        N'Supplier Price Book',
+        N'Price Book',
+        N'Price Book Shortcut Import',
+        N'Customer PI',
+        N'Supplier PO',
+        N'PO Change Control',
+        N'Super Admin'
+      )
+         OR Id IN (SELECT TOP 500 Id FROM erp.Sys_AuditLogs ORDER BY Timestamp DESC)
+      ORDER BY Timestamp DESC
+    `),
     pool.request().query('SELECT * FROM erp.Sys_ImportBatches ORDER BY ImportedAt DESC'),
   ]);
 
-  // If DB is completely empty (fresh SQL Server Express install), signal frontend to seed it.
-  const hasAnyData =
-    settingsRes.recordset.length > 0 ||
-    customersRes.recordset.length > 0 ||
-    artworksRes.recordset.length > 0 ||
-    usersRes.recordset.length > 0;
-  if (!hasAnyData) {
-    return null;
-  }
+  // Fresh SQL Server Express databases return clean empty collections with structural defaults
+  // rather than injecting frontend mock/demo seed data.
 
   const customers: CustomerMaster[] = customersRes.recordset.map((r) => ({
     id: str(r.Id),
@@ -1153,14 +1311,30 @@ export async function loadFullErpStateFromSql(): Promise<ErpDatabaseState | null
     isDemo: bool(r.IsDemo),
   }));
 
-  const users: ErpUser[] = usersRes.recordset.map((r) => ({
-    id: str(r.Id),
-    fullName: str(r.FullName),
-    email: str(r.Email),
-    department: str(r.Department),
-    role: (str(r.RoleName, 'Read-Only Auditor') as ErpRole),
-    status: (str(r.Status, 'Active') as 'Active' | 'Inactive'),
-  }));
+  const users: ErpUser[] = usersRes.recordset.map((r) => {
+    let parsedPerms: ErpUser['pagePermissions'];
+    const rawPerms = optStr(r.PagePermissionsJson);
+    if (rawPerms) {
+      try {
+        const obj = JSON.parse(rawPerms);
+        if (obj && typeof obj === 'object') parsedPerms = obj as ErpUser['pagePermissions'];
+      } catch {
+        parsedPerms = undefined;
+      }
+    }
+    return {
+      id: str(r.Id),
+      fullName: str(r.FullName),
+      username: optStr(r.Username),
+      email: str(r.Email),
+      department: str(r.Department),
+      role: (str(r.RoleName, 'Read-Only Auditor') as ErpRole),
+      status: (str(r.Status, 'Active') as 'Active' | 'Inactive'),
+      passwordHash: optStr(r.PasswordHash),
+      passwordUpdatedAt: optStr(r.PasswordUpdatedAt),
+      pagePermissions: parsedPerms,
+    };
+  });
 
   const approvalLimits: ApprovalLimitConfig[] = limitsRes.recordset.map((r) => ({
     id: str(r.Id),
@@ -1195,13 +1369,34 @@ export async function loadFullErpStateFromSql(): Promise<ErpDatabaseState | null
   }));
 
   const s = settingsRes.recordset[0] || {};
+  let extendedSettings: Partial<ErpSettings> = {};
+  const rawExtended = optStr(s.ExtendedConfigJson);
+  if (rawExtended) {
+    try {
+      extendedSettings = JSON.parse(rawExtended) as Partial<ErpSettings>;
+    } catch {
+      extendedSettings = {};
+    }
+  }
   const settings: ErpSettings = {
     companyName: str(s.CompanyName, 'MAINETTI TLA SOLUTIONS BANGLADESH PVT. LTD.'),
+    shortBrandName: extendedSettings.shortBrandName || undefined,
+    appSubtitle: extendedSettings.appSubtitle || undefined,
     companyAddress: str(s.CompanyAddress, 'MOMIN NAGAR, GORAI, MIRZAPUR, TANGAIL, BANGLADESH'),
     dhamraiStoreAddress: str(s.DhamraiStoreAddress, 'VATARKHOLA, NAOGAON BAZAR-1800 DHAMRAI, DHAKA-1350'),
+    factoryCountry: extendedSettings.factoryCountry || undefined,
+    officePhone: extendedSettings.officePhone || undefined,
+    officeEmail: extendedSettings.officeEmail || undefined,
+    websiteUrl: extendedSettings.websiteUrl || undefined,
+    authorizedSignatory: extendedSettings.authorizedSignatory || undefined,
     binNo: str(s.BinNo, '004781902-0406'),
     tinNo: str(s.TinNo, '565566959909'),
     companyLogoDataUri: optStr(s.CompanyLogoDataUri),
+    poTermsNote: extendedSettings.poTermsNote || undefined,
+    piTermsNote: extendedSettings.piTermsNote || undefined,
+    challanReceiptNote: extendedSettings.challanReceiptNote || undefined,
+    challanDeclarationNote: extendedSettings.challanDeclarationNote || undefined,
+    theme: extendedSettings.theme || undefined,
     defaultUsdToBdtRate: num(s.DefaultUsdToBdtRate, 120),
     defaultVatRatePct: num(s.DefaultVatRatePct, 15),
     defaultTdsRatePct: num(s.DefaultTdsRatePct, 5),
@@ -1298,6 +1493,37 @@ export async function saveFullErpStateToSql(state: ErpDatabaseState): Promise<vo
       .input('ActiveUserId', sql.NVarChar(64), str(state.activeUserId, 'usr-1'))
       .execute('erp.usp_Sys_UpsertCompanySettings');
 
+    await tx.request().query(`
+      IF COL_LENGTH(N'erp.Sys_CompanySettings', N'ExtendedConfigJson') IS NULL
+        ALTER TABLE erp.Sys_CompanySettings ADD ExtendedConfigJson NVARCHAR(MAX) NULL;
+    `);
+
+    await tx
+      .request()
+      .input(
+        'ExtendedConfigJson',
+        sql.NVarChar(sql.MAX),
+        JSON.stringify({
+          shortBrandName: cfg.shortBrandName ?? '',
+          appSubtitle: cfg.appSubtitle ?? '',
+          factoryCountry: cfg.factoryCountry ?? '',
+          officePhone: cfg.officePhone ?? '',
+          officeEmail: cfg.officeEmail ?? '',
+          websiteUrl: cfg.websiteUrl ?? '',
+          authorizedSignatory: cfg.authorizedSignatory ?? '',
+          poTermsNote: cfg.poTermsNote ?? '',
+          piTermsNote: cfg.piTermsNote ?? '',
+          challanReceiptNote: cfg.challanReceiptNote ?? '',
+          challanDeclarationNote: cfg.challanDeclarationNote ?? '',
+          theme: cfg.theme ?? null,
+        })
+      )
+      .query(`
+        UPDATE erp.Sys_CompanySettings
+           SET ExtendedConfigJson = @ExtendedConfigJson
+         WHERE SettingKey = N'DEFAULT';
+      `);
+
     // 2. Refresh Master Tables cleanly inside transaction so deletes & edits both stay in sync
     await tx.request().query(`
       DELETE FROM erp.Master_Customers;
@@ -1321,7 +1547,8 @@ export async function saveFullErpStateToSql(state: ErpDatabaseState): Promise<vo
     for (const v of state.vehicles || []) await upsertVehicleInSql(v, tx);
     for (const o of state.productOptions || []) await upsertProductOptionInSql(o, tx);
     for (const a of state.artworks || []) await upsertProductArtworkInSql(a, tx);
-    for (const p of state.priceBook || []) await upsertPriceBookInSql(p, tx);
+    for (const p of state.priceBook || [])
+      await upsertPriceBookInSql(p, tx, { skipPriceApprovalGuard: true });
 
     // 3. Refresh Transactional Tables (Header deletions cascade cleanly to child lines)
     await tx.request().query(`

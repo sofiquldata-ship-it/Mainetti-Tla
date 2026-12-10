@@ -1,8 +1,10 @@
 import React from 'react';
 import { Printer } from 'lucide-react';
 import { Modal } from '../components/ui/Modal';
+import { useErp } from '../context/ErpContext';
 import { DeliveryChallan } from '../types/erp';
-import { formatNumber } from '../utils/calculations';
+import { formatDate, formatNumber } from '../utils/calculations';
+import { MAINETTI_COMPANY_LOGO_PATH } from '../utils/companyLogo';
 
 interface PrintCartonSlipModalProps {
   challan: DeliveryChallan | null;
@@ -13,7 +15,9 @@ export const PrintCartonSlipModal: React.FC<PrintCartonSlipModalProps> = ({
   challan,
   onClose,
 }) => {
+  const { state } = useErp();
   if (!challan) return null;
+  const activeLogoUri = state.settings.companyLogoDataUri || MAINETTI_COMPANY_LOGO_PATH;
 
   const totalCartons = Math.max(1, challan.cartonCount || 1);
   const slips = Array.from({ length: totalCartons }, (_, idx) => idx + 1);
@@ -43,14 +47,25 @@ export const PrintCartonSlipModal: React.FC<PrintCartonSlipModalProps> = ({
             key={cartonNo}
             className="page-break-inside-avoid rounded-lg border-2 border-[#0F172A] bg-white p-5 text-[#0F172A] space-y-3"
           >
-            <div className="flex items-center justify-between border-b-2 border-[#9E1B32] pb-2">
-              <div>
-                <p className="text-sm font-extrabold text-[#9E1B32]">
-                  MAINETTI TLA SOLUTIONS BANGLADESH PVT. LTD.
-                </p>
-                <p className="text-[11px] text-[#475569]">
-                  Dhamrai Central Store · Challan: {challan.challanNo} · Date: {challan.deliveryDate}
-                </p>
+            <div className="flex items-center justify-between gap-3 border-b-2 border-[#9E1B32] pb-2">
+              <div className="flex items-center gap-3 min-w-0">
+                <img
+                  src={activeLogoUri}
+                  alt={state.settings.companyName}
+                  className={
+                    state.settings.companyLogoDataUri
+                      ? 'h-9 max-w-[160px] w-auto object-contain shrink-0 select-none'
+                      : 'h-9 w-auto object-contain shrink-0 select-none'
+                  }
+                />
+                <div className="min-w-0">
+                  <p className="text-sm font-extrabold text-[#9E1B32] truncate">
+                    {state.settings.companyName}
+                  </p>
+                  <p className="text-[11px] text-[#475569]">
+                    {state.settings.dhamraiStoreAddress || 'Central Store'} · Challan: {challan.challanNo} · Date: {formatDate(challan.deliveryDate)}
+                  </p>
+                </div>
               </div>
               <div className="text-right">
                 <p className="text-[10px] font-bold uppercase text-[#64748B]">Carton No</p>

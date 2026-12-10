@@ -2,8 +2,9 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { DeliveryChallan, ErpDatabaseState } from '../types/erp';
 import { formatNumber } from './calculations';
-import { MAINETTI_COMPANY_LOGO_DATA_URI } from './companyLogo';
+import { MAINETTI_COMPANY_LOGO_DATA_URI, fitPdfLogoBox } from './companyLogo';
 import { formatPoPdfDate } from './poDocument';
+import { resolveCompanyIdentity } from './themeEngine';
 
 export interface OfficialChallanLineView {
   slNo: number;
@@ -12,15 +13,21 @@ export interface OfficialChallanLineView {
   description: string;
   orderQty: number;
   orderQtyFormatted: string;
+  deliveredQty: number;
+  deliveredQtyFormatted: string;
   deliveryQty: number;
   deliveryQtyFormatted: string;
   pktBox: number;
   pktBoxFormatted: string;
   balanceQty: number;
   balanceQtyFormatted: string;
+  isZeroDelivery?: boolean;
 }
 
+export type ChallanCopyMode = 'draft' | 'final';
+
 export interface OfficialChallanDocumentData {
+  isDraftCopy: boolean;
   companyLegalName: string;
   factoryAddressLine1: string;
   factoryAddressLine2: string;
@@ -42,6 +49,7 @@ export interface OfficialChallanDocumentData {
   isSharedCartonMode: boolean;
   sharedCartonCountFormatted: string;
   totalOrderQtyFormatted: string;
+  totalDeliveredQtyFormatted: string;
   totalDeliveryQtyFormatted: string;
   totalPktBoxFormatted: string;
   totalBalanceQtyFormatted: string;
@@ -71,15 +79,161 @@ function resolveNoOfDelivery(challan: DeliveryChallan, state: ErpDatabaseState):
 
 export function buildOfficialChallanDocument(
   challan: DeliveryChallan,
-  state: ErpDatabaseState
+  state: ErpDatabaseState,
+  copyMode?: ChallanCopyMode,
+  includeAllPiLines = true
 ): OfficialChallanDocumentData {
+  const isDraftCopy = copyMode ? copyMode === 'draft' : challan.podStatus === 'Draft';
   const pi = state.customerPIs.find(
     (p) => p.id === challan.piId || (challan.piNumber && p.piNumber === challan.piNumber)
   );
 
-  let detectedUnit = '';
+  // Earlier challans for this PI (to calculate accurate historical balance for undispatched PI lines)
+  const samePiChallansSorted = state.deliveryChallans
+    .filter((c) => c.piNumber === challan.piNumber)
+    .slice()
+    .sort((a, b) => {
+      const dateCmp = (a.deliveryDate || '').localeCompare(b.deliveryDate || '');
+      if (dateCmp !== 0) return dateCmp;
+      return (a.createdAt || '').localeCompare(b.createdAt || '');
+    });
+  const currentChallanIdx = samePiChallansSorted.findIndex((c) => c.id === challan.id);
+  const earlierChallans =
+    currentChallanIdx >= 0
+      ? samePiChallansSorted.slice(0, currentChallanIdx)
+      : samePiChallansSorted.filter((c) => c.id !== challan.id);
 
-  const lines: OfficialChallanLineView[] = challan.lines.map((line, index) => {
+  const getEarlierDeliveredQty = (
+    piLineId?: string,
+    productCodeErp?: string,
+    productCode?: string,
+    color?: string,
+    sizeMark?: string
+  ): number => {
+    let sum = 0;
+    for (const prevCh of earlierChallans) {
+      for (const pl of prevCh.lines) {
+        const matches =
+          (piLineId && pl.piLineId === piLineId) ||
+          (productCodeErp && pl.productCodeErp === productCodeErp) ||
+          (productCode &&
+            pl.productCode === productCode &&
+            (color || '') === (pl.color || '') &&
+            (sizeMark || '') === (pl.sizeMark || ''));
+        if (matches) {
+          sum += Math.max(0, (Number(pl.dispatchQty) || 0) - (Number(pl.returnedQty) || 0));
+        }
+      }
+    }
+    return sum;
+  };
+
+  let detectedUnit = '';
+  const lines: OfficialChallanLineView[] = [];
+
+  const matchedChallanLineIndices = new Set<number>();
+
+  if (includeAllPiLines && pi && pi.lines.length > 0) {
+    for (const piLine of pi.lines) {
+      const matchedIdx = challan.lines.findIndex(
+        (cl, idx) =>
+          !matchedChallanLineIndices.has(idx) &&
+          (cl.piLineId === piLine.id ||
+            (piLine.productCodeErp && cl.productCodeErp === piLine.productCodeErp) ||
+            (cl.productCode === piLine.productCode &&
+              cl.color === piLine.color &&
+              cl.sizeMark === piLine.sizeMark))
+      );
+      const matchedLine = matchedIdx >= 0 ? challan.lines[matchedIdx] : undefined;
+
+      if (matchedIdx >= 0) {
+        matchedChallanLineIndices.add(matchedIdx);
+      }
+
+      const prodUpper = (matchedLine?.productCode || piLine.productCode || '').trim().toUpperCase();
+      const artwork = state.artworks.find(
+        (a) =>
+          (piLine.artworkId && a.id === piLine.artworkId) ||
+          a.productCode.trim().toUpperCase() === prodUpper
+      );
+
+      if (!detectedUnit) {
+        detectedUnit = (
+          matchedLine?.unit ||
+          piLine.unit ||
+          artwork?.unit ||
+          ''
+        )
+          .trim()
+          .toUpperCase();
+      }
+
+      const styleNo =
+        (
+          matchedLine?.customerOrderRef ||
+          piLine.customerOrderRef ||
+          pi.customerOrderRef ||
+          piLine.productCode ||
+          '—'
+        ).trim() || '—';
+
+      const modelProduct = (matchedLine?.productCode || piLine.productCode || '—').trim() || '—';
+
+      const description =
+        (
+          matchedLine?.description ||
+          piLine.description ||
+          artwork?.technicalDescription ||
+          '—'
+        )
+          .replace(/_Unfold\b/gi, '')
+          .trim() || '—';
+
+      const orderQty = Number(matchedLine?.piOrderQty ?? piLine.qty) || 0;
+      const deliveryQty = matchedLine ? Number(matchedLine.dispatchQty) || 0 : 0;
+
+      const storedPrev = matchedLine ? Number(matchedLine.previouslyDeliveredQty) || 0 : 0;
+      const prevDelivered =
+        storedPrev > 0
+          ? storedPrev
+          : getEarlierDeliveredQty(
+              piLine.id,
+              piLine.productCodeErp,
+              piLine.productCode,
+              piLine.color,
+              piLine.sizeMark
+            );
+
+      const balanceQty = Math.max(0, orderQty - (prevDelivered + deliveryQty));
+      const pktBox = matchedLine ? Number(matchedLine.packetQty) || 0 : 0;
+
+      lines.push({
+        slNo: lines.length + 1,
+        styleNo,
+        modelProduct,
+        description,
+        orderQty,
+        orderQtyFormatted: orderQty > 0 ? formatNumber(orderQty) : '-',
+        deliveredQty: prevDelivered,
+        deliveredQtyFormatted: prevDelivered > 0 ? formatNumber(prevDelivered) : '-',
+        deliveryQty,
+        deliveryQtyFormatted: deliveryQty > 0 ? formatNumber(deliveryQty) : '-',
+        pktBox,
+        pktBoxFormatted: pktBox > 0 ? formatNumber(pktBox) : '-',
+        balanceQty,
+        balanceQtyFormatted: balanceQty > 0 ? formatNumber(balanceQty) : '-',
+        isZeroDelivery: deliveryQty <= 0,
+      });
+    }
+  }
+
+  // Append any remaining challan lines (or all challan lines when includeAllPiLines is false or PI not found)
+  const remainingChallanLines =
+    includeAllPiLines && pi && pi.lines.length > 0
+      ? challan.lines.filter((_, idx) => !matchedChallanLineIndices.has(idx))
+      : challan.lines;
+
+  for (const line of remainingChallanLines) {
     const piLine = pi?.lines.find(
       (pl) =>
         pl.id === line.piLineId ||
@@ -117,27 +271,41 @@ export function buildOfficialChallanDocument(
 
     const orderQty = Number(line.piOrderQty) || 0;
     const deliveryQty = Number(line.dispatchQty) || 0;
-    const prevDelivered = Number(line.previouslyDeliveredQty) || 0;
+    const storedPrev = Number(line.previouslyDeliveredQty) || 0;
+    const prevDelivered =
+      storedPrev > 0
+        ? storedPrev
+        : getEarlierDeliveredQty(
+            line.piLineId,
+            line.productCodeErp,
+            line.productCode,
+            line.color,
+            line.sizeMark
+          );
     const balanceQty = Math.max(0, orderQty - (prevDelivered + deliveryQty));
     const pktBox = Number(line.packetQty) || 0;
 
-    return {
-      slNo: index + 1,
+    lines.push({
+      slNo: lines.length + 1,
       styleNo,
       modelProduct,
       description,
       orderQty,
       orderQtyFormatted: orderQty > 0 ? formatNumber(orderQty) : '-',
+      deliveredQty: prevDelivered,
+      deliveredQtyFormatted: prevDelivered > 0 ? formatNumber(prevDelivered) : '-',
       deliveryQty,
       deliveryQtyFormatted: deliveryQty > 0 ? formatNumber(deliveryQty) : '-',
       pktBox,
       pktBoxFormatted: pktBox > 0 ? formatNumber(pktBox) : '-',
       balanceQty,
       balanceQtyFormatted: balanceQty > 0 ? formatNumber(balanceQty) : '-',
-    };
-  });
+      isZeroDelivery: deliveryQty <= 0,
+    });
+  }
 
   const totalOrderQty = lines.reduce((s, l) => s + l.orderQty, 0);
+  const totalDeliveredQty = lines.reduce((s, l) => s + l.deliveredQty, 0);
   const totalDeliveryQty = lines.reduce((s, l) => s + l.deliveryQty, 0);
   const linePacketSum = lines.reduce((s, l) => s + l.pktBox, 0);
   const hasPerLinePackets = linePacketSum > 0;
@@ -177,11 +345,20 @@ export function buildOfficialChallanDocument(
   const cleanCust = invoiceToName.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
   const cleanChallan = challan.challanNo.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
 
+  const identity = resolveCompanyIdentity(state.settings);
+  const receiptNote =
+    (state.settings.challanReceiptNote || '').trim() ||
+    'Please Note: Delivery challan has to be signed back (with company chop/seal) upon delivery based on packet/carton quantity written on this challan.';
+  const declarationNote =
+    (state.settings.challanDeclarationNote || '').trim() ||
+    'We certify that the goods stated above have been inspected and dispatched in sound and good condition.';
+
   return {
-    companyLegalName: 'MAINETTI TLA SOLUTIONS BANGLADESH PVT. LTD',
-    factoryAddressLine1: 'VATARKHOLA, NAOGAON BAZAR-1800 DHAMRAI, DHAKA-1350',
-    factoryAddressLine2: 'BANGLADESH',
-    officePhone: '+8802-8419621',
+    isDraftCopy,
+    companyLegalName: identity.companyName.toUpperCase(),
+    factoryAddressLine1: identity.storeAddress.toUpperCase(),
+    factoryAddressLine2: identity.factoryCountry.toUpperCase(),
+    officePhone: identity.officePhone || '—',
     companyLogoDataUri: state.settings.companyLogoDataUri || MAINETTI_COMPANY_LOGO_DATA_URI,
     deliveryDateFormatted: formatPoPdfDate(challan.deliveryDate),
     piNumber: (challan.piNumber || '—').trim(),
@@ -199,16 +376,20 @@ export function buildOfficialChallanDocument(
     isSharedCartonMode,
     sharedCartonCountFormatted: cartonQty > 0 ? formatNumber(cartonQty) : '-',
     totalOrderQtyFormatted: totalOrderQty > 0 ? formatNumber(totalOrderQty) : '-',
+    totalDeliveredQtyFormatted: totalDeliveredQty > 0 ? formatNumber(totalDeliveredQty) : '-',
     totalDeliveryQtyFormatted: totalDeliveryQty > 0 ? formatNumber(totalDeliveryQty) : '-',
-    totalPktBoxFormatted: totalPktBox > 0 ? formatNumber(totalPktBox) : '-',
+    totalPktBoxFormatted:
+      hasPerLinePackets && cartonQty > 0
+        ? `${formatNumber(linePacketSum)} (${formatNumber(cartonQty)} Box)`
+        : totalPktBox > 0
+        ? formatNumber(totalPktBox)
+        : '-',
     totalBalanceQtyFormatted: totalBalanceQty > 0 ? formatNumber(totalBalanceQty) : '-',
-    noteLeft:
-      'Please Note: Delivery challan has to be signed back (with company chop/seal) upon delivery based on packet/carton quantity written on this challan.',
-    noteRight:
-      'We certify that the goods stated above have been inspected and dispatched in sound and good condition.',
+    noteLeft: receiptNote,
+    noteRight: declarationNote,
     consigneeSignLabel: 'For Consignee / Receiver',
-    authorisedSignLabel: 'For Mainetti TLA Solutions Bangladesh Pvt. Ltd.',
-    suggestedFileName: `${cleanCust}_${cleanChallan}.pdf`,
+    authorisedSignLabel: `For ${identity.companyName}`,
+    suggestedFileName: `${cleanCust}_${cleanChallan}${isDraftCopy ? '_DRAFT' : ''}.pdf`,
   };
 }
 
@@ -221,7 +402,9 @@ function drawChallanLogo(pdf: jsPDF, x: number, y: number, logoDataUri: string) 
         logoDataUri.startsWith('data:image/jpeg') || logoDataUri.startsWith('data:image/jpg')
           ? 'JPEG'
           : 'PNG';
-      pdf.addImage(logoDataUri, fmt, x, y - 1.2, 44, 10.2);
+      const props = pdf.getImageProperties(logoDataUri);
+      const { w, h } = fitPdfLogoBox(props.width, props.height, 46, 11.2);
+      pdf.addImage(logoDataUri, fmt, x, y - 1.2 + (11.2 - h) / 2, w, h);
     }
   } catch {
     pdf.addImage(MAINETTI_COMPANY_LOGO_DATA_URI, 'PNG', x - 4.4, y - 3.6, 52, 11.7);
@@ -251,13 +434,22 @@ function drawChallanHeaderAndParties(
   // Right: Title & Clean Metadata Card
   const metaX = 128;
   const metaW = 72;
-  pdf.setFillColor(30, 41, 59);
+  if (doc.isDraftCopy) {
+    pdf.setFillColor(180, 83, 9);
+  } else {
+    pdf.setFillColor(30, 41, 59);
+  }
   pdf.roundedRect(metaX, 9.8, metaW, 6.8, 0.8, 0.8, 'F');
 
   pdf.setTextColor(255, 255, 255);
   pdf.setFont('helvetica', 'bold');
-  pdf.setFontSize(9.5);
-  pdf.text('DELIVERY CHALLAN/GATE PASS', metaX + metaW / 2, 14.3, { align: 'center' });
+  pdf.setFontSize(doc.isDraftCopy ? 8.4 : 9.5);
+  pdf.text(
+    doc.isDraftCopy ? 'DELIVERY CHALLAN — DRAFT COPY' : 'DELIVERY CHALLAN/GATE PASS',
+    metaX + metaW / 2,
+    14.3,
+    { align: 'center' }
+  );
 
   const metaRows: [string, string, boolean][] = [
     ['DELIVERY DATE', doc.deliveryDateFormatted, false],
@@ -432,9 +624,11 @@ function drawChallanFooter(pdf: jsPDF, doc: OfficialChallanDocumentData, startY:
 
 export function downloadDeliveryChallanPdf(
   challan: DeliveryChallan,
-  state: ErpDatabaseState
+  state: ErpDatabaseState,
+  copyMode?: ChallanCopyMode,
+  includeAllPiLines = true
 ) {
-  const doc = buildOfficialChallanDocument(challan, state);
+  const doc = buildOfficialChallanDocument(challan, state, copyMode, includeAllPiLines);
   const pdf = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -458,6 +652,7 @@ export function downloadDeliveryChallanPdf(
       line.modelProduct,
       line.description,
       line.orderQtyFormatted,
+      line.deliveredQtyFormatted,
       line.deliveryQtyFormatted,
     ];
 
@@ -519,14 +714,15 @@ export function downloadDeliveryChallanPdf(
       valign: 'middle',
     },
     columnStyles: {
-      0: { cellWidth: 10, halign: 'center' },
-      1: { cellWidth: 28, halign: 'left' },
-      2: { cellWidth: 32, halign: 'left', fontStyle: 'bold' },
-      3: { cellWidth: 52, halign: 'left' },
-      4: { cellWidth: 18, halign: 'right' },
-      5: { cellWidth: 18, halign: 'right', fontStyle: 'bold' },
-      6: { cellWidth: 15, halign: 'right' },
-      7: { cellWidth: 17, halign: 'right' },
+      0: { cellWidth: 9, halign: 'center' },
+      1: { cellWidth: 25, halign: 'left' },
+      2: { cellWidth: 29, halign: 'left', fontStyle: 'bold' },
+      3: { cellWidth: 47, halign: 'left' },
+      4: { cellWidth: 16, halign: 'right' },
+      5: { cellWidth: 17, halign: 'right' },
+      6: { cellWidth: 17, halign: 'right', fontStyle: 'bold' },
+      7: { cellWidth: 14, halign: 'right' },
+      8: { cellWidth: 16, halign: 'right' },
     },
     head: [
       [
@@ -534,7 +730,8 @@ export function downloadDeliveryChallanPdf(
         'STYLE NO',
         'MODEL/PRODUCT',
         'DESCRIPTION',
-        'ORDER QTY',
+        'ORDER\nQTY',
+        'DELIVERED\nQTY',
         'DELIVERY\nQTY',
         'PKT/BOX',
         'BALANCE\nQTY',
@@ -551,6 +748,10 @@ export function downloadDeliveryChallanPdf(
         {
           content: doc.totalOrderQtyFormatted,
           styles: { halign: 'right', fontStyle: 'bold' },
+        },
+        {
+          content: doc.totalDeliveredQtyFormatted,
+          styles: { halign: 'right', fontStyle: 'bold', textColor: [71, 85, 105] },
         },
         {
           content: doc.totalDeliveryQtyFormatted,

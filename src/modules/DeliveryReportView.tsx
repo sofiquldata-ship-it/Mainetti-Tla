@@ -11,12 +11,15 @@ import { MintSection } from '../components/ui/MintSection';
 import { ArrangeableBlockGrid, ArrangeableFieldGrid } from '../components/ui/ArrangeableGrid';
 import { StatusBadge, getToneForStatus } from '../components/ui/StatusBadge';
 import { DataTable, DataColumn } from '../components/ui/DataTable';
+import { DateInput } from '../components/ui/DateInput';
 import {
   formatCurrencyBdt,
   formatCurrencyUsd,
+  formatDate,
   formatNumber,
 } from '../utils/calculations';
 import { exportDailyDeliveryMisReport } from '../utils/excel';
+import { getChallanTotalPacketQty } from '../utils/challanAuditGuard';
 import { FILTER_CONTROL_CLS } from '../utils/uiStyles';
 import { DeliveryChallan } from '../types/erp';
 
@@ -28,6 +31,7 @@ export const DeliveryReportView: React.FC = () => {
 
   const reportChallans = useMemo(() => {
     return state.deliveryChallans.filter((c) => {
+      if (c.podStatus === 'Draft') return false;
       if (reportFromDate && c.deliveryDate < reportFromDate) return false;
       if (reportToDate && c.deliveryDate > reportToDate) return false;
       return true;
@@ -55,7 +59,7 @@ export const DeliveryReportView: React.FC = () => {
       render: (r) => (
         <div>
           <p className="font-mono-tabular font-bold text-[#0F172A]">{r.challanNo}</p>
-          <p className="text-[10px] text-[#64748B] font-mono-tabular">{r.gatePassNo} · {r.deliveryDate}</p>
+          <p className="text-[10px] text-[#64748B] font-mono-tabular">{r.gatePassNo} · {formatDate(r.deliveryDate)}</p>
         </div>
       ),
     },
@@ -72,14 +76,26 @@ export const DeliveryReportView: React.FC = () => {
     },
     {
       key: 'vehicle',
-      header: 'Vehicle / Cartons',
+      header: 'Vehicle / Packets & Boxes',
       sortValue: (r) => r.vehicleNo,
-      render: (r) => (
-        <div>
-          <p className="font-mono-tabular text-[#0F172A] font-medium">{r.vehicleNo}</p>
-          <p className="text-[10px] text-[#64748B]">Boxes: {r.cartonCount} · Driver: {r.driverName || 'N/A'}</p>
-        </div>
-      ),
+      render: (r) => {
+        const pkts = getChallanTotalPacketQty(r);
+        const boxes = Math.max(0, Number(r.cartonCount) || 0);
+        const packText = [
+          boxes > 0 ? `Boxes: ${formatNumber(boxes)}` : '',
+          pkts > 0 ? `Packets: ${formatNumber(pkts)}` : '',
+        ]
+          .filter(Boolean)
+          .join(' · ');
+        return (
+          <div>
+            <p className="font-mono-tabular text-[#0F172A] font-medium">{r.vehicleNo}</p>
+            <p className="text-[10px] text-[#64748B]">
+              {packText || 'Packets: 0'} · Driver: {r.driverName || 'N/A'}
+            </p>
+          </div>
+        );
+      },
     },
     {
       key: 'qtyValue',
@@ -161,10 +177,9 @@ export const DeliveryReportView: React.FC = () => {
                           key: 'fromDate',
                           label: 'Report From Date',
                           render: () => (
-                            <input
-                              type="date"
+                            <DateInput
                               value={reportFromDate}
-                              onChange={(e) => setReportFromDate(e.target.value)}
+                              onChange={setReportFromDate}
                               className={FILTER_CONTROL_CLS}
                             />
                           ),
@@ -173,10 +188,9 @@ export const DeliveryReportView: React.FC = () => {
                           key: 'toDate',
                           label: 'Report To Date',
                           render: () => (
-                            <input
-                              type="date"
+                            <DateInput
                               value={reportToDate}
-                              onChange={(e) => setReportToDate(e.target.value)}
+                              onChange={setReportToDate}
                               className={FILTER_CONTROL_CLS}
                             />
                           ),
@@ -191,7 +205,7 @@ export const DeliveryReportView: React.FC = () => {
                       }}
                       className="h-9 rounded-lg border border-[#CBD5E1] bg-white px-3 text-xs font-semibold text-[#334155] hover:bg-[#F1F5F9]"
                     >
-                      Today Only (2026-11-14)
+                      Today Only (14-11-2026)
                     </button>
                   </div>
 

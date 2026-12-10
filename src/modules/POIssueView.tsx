@@ -1,26 +1,34 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { DateInput } from '../components/ui/DateInput';
 import {
   Ban,
   Check,
   ChevronDown,
+  ChevronUp,
   Copy,
   Download,
   Edit3,
+  History,
   Mail,
   Printer,
   RotateCcw,
   Save,
   Search,
   Send,
+  ShieldCheck,
   Trash2,
   X,
 } from 'lucide-react';
+import { ModuleApprovalStatusStrip } from '../components/approval/ModuleApprovalStatusStrip';
+import { SpecificPoChangeRequestModal } from '../components/po/POChangeApprovalModals';
+import { POHistoryModal } from '../components/po/POHistoryModal';
 import { ArrangeableBlockGrid, ArrangeableFieldGrid } from '../components/ui/ArrangeableGrid';
 import { DataColumn, DataTable } from '../components/ui/DataTable';
 import { MintSection } from '../components/ui/MintSection';
 import { Modal } from '../components/ui/Modal';
 import { StatusBadge, getToneForStatus } from '../components/ui/StatusBadge';
 import { useErp } from '../context/ErpContext';
+import { validateMandatoryDomFields, getFieldRule } from '../utils/fieldConfig';
 import {
   CurrencyCode,
   CustomerPI,
@@ -32,11 +40,20 @@ import {
 import {
   formatCurrencyBdt,
   formatCurrencyUsd,
+  formatDate,
   formatNumber,
   getNextSupplierCode,
+  isCustomerPiApproved,
 } from '../utils/calculations';
 import { FORM_INPUT_CLS, FORM_LABEL_CLS } from '../utils/uiStyles';
 import { getPiLinesRemainingBalance } from '../services/erpEngine';
+import {
+  completeCsRequestsAndNotifyRequesters,
+  CsServiceRequest,
+  loadCsServiceRequests,
+  updateCsServiceRequestStatus,
+} from '../utils/csRequestsStore';
+import { computePoChangeDiff, isPoApprovalLocked } from '../utils/poChangeGuard';
 import { downloadSupplierPOPdf } from '../utils/poDocument';
 import { PrintPOModal } from './PrintPOModal';
 
@@ -110,13 +127,23 @@ const formatIssuePONumber = (
   return `PO/${serial}/MTLA/DIRECT/${financialYear}`;
 };
 
-export const POIssueView: React.FC = () => {
+export interface POIssueViewProps {
+  initialPiId?: string | null;
+  onClearInitialPiId?: () => void;
+}
+
+export const POIssueView: React.FC<POIssueViewProps> = ({
+  initialPiId,
+  onClearInitialPiId,
+}) => {
   const {
     state,
     currentUser,
     can,
+    approvalRequests,
     upsertSupplierMaster,
     upsertSupplierPO,
+    requestPoChange,
     deleteSupplierPO,
     notify,
   } = useErp();
@@ -133,6 +160,7 @@ export const POIssueView: React.FC = () => {
   const [piSearchQuery, setPiSearchQuery] = useState('');
   const piDropdownRef = useRef<HTMLDivElement | null>(null);
   const piSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const poFormRef = useRef<HTMLFormElement | null>(null);
 
   const [retailer, setRetailer] = useState('');
   const [editingSupplierName, setEditingSupplierName] = useState('');
@@ -158,6 +186,81 @@ export const POIssueView: React.FC = () => {
   const [mailRecipientName, setMailRecipientName] = useState('');
   const [mailBodyText, setMailBodyText] = useState('');
   const [copiedMailPoId, setCopiedMailPoId] = useState<string | null>(null);
+  const [poChangeDraft, setPoChangeDraft] = useState<{
+    existing: SupplierPO;
+    proposed: SupplierPO;
+  } | null>(null);
+  const [standalonePoChangeOpen, setStandalonePoChangeOpen] = useState(false);
+  const [standaloneTargetPo, setStandaloneTargetPo] = useState<SupplierPO | null>(null);
+  const [historyPoId, setHistoryPoId] = useState<string | null>(null);
+
+  const [csPoRequests, setCsPoRequests] = useState<CsServiceRequest[]>(() =>
+    loadCsServiceRequests().filter(
+      (r) => r.requestType === 'PO_ISSUE_REQUEST' && r.status === 'Pending'
+    )
+  );
+  const [showCsPoTable, setShowCsPoTable] = useState<boolean>(true);
+
+  useEffect(() => {
+    const sync = () =>
+      setCsPoRequests(
+        loadCsServiceRequests().filter(
+          (r) => r.requestType === 'PO_ISSUE_REQUEST' && r.status === 'Pending'
+        )
+      );
+    window.addEventListener('erp-cs-requests-updated', sync);
+    return () => window.removeEventListener('erp-cs-requests-updated', sync);
+  }, []);
+
+  const handleLoadCsPoRequest = (req: CsServiceRequest) => {
+    handleSelectPi(req.piId);
+    if (req.targetDate) {
+      setExpectedDeliveryDate(req.targetDate);
+    }
+    if (req.lines.length > 0) {
+      setLines((prev) =>
+        prev.map((l) => {
+          const matchedReqLine = req.lines.find(
+            (rl) =>
+              rl.piLineId === l.piLineId ||
+              rl.productCode.trim().toUpperCase() === l.productCode.trim().toUpperCase()
+          );
+          if (!matchedReqLine) return l;
+          const nextOrderQty = Math.min(
+            l.balanceQty ?? l.orderQty,
+            matchedReqLine.requestedQty
+          );
+          const pktSize = Math.max(1, l.pcsPerPacket || 1000);
+          return {
+            ...l,
+            orderQty: nextOrderQty,
+            lineTotalUsd: nextOrderQty * (l.unitPriceUsd || 0),
+            totalPackets: nextOrderQty > 0 ? Math.max(1, Math.ceil(nextOrderQty / pktSize)) : 0,
+          };
+        })
+      );
+    }
+    notify(
+      `Loaded CS PO Request ${req.requestNo} (${req.piNumber}) into PO form.`,
+      'info'
+    );
+  };
+
+  const historyPo = useMemo(
+    () => (historyPoId ? state.supplierPOs.find((p) => p.id === historyPoId) || null : null),
+    [historyPoId, state.supplierPOs]
+  );
+
+  const poLatestRequestMap = useMemo(() => {
+    const map = new Map<string, (typeof approvalRequests)[number]>();
+    for (const req of approvalRequests) {
+      if (req.requestType !== 'PO_CHANGE') continue;
+      if (!map.has(req.documentId)) {
+        map.set(req.documentId, req);
+      }
+    }
+    return map;
+  }, [approvalRequests]);
 
   useEffect(() => {
     if (!piDropdownOpen) return;
@@ -371,7 +474,7 @@ export const POIssueView: React.FC = () => {
         const uncoveredCount = uncovered.length;
         const remainingBalanceQty = uncovered.reduce((s, c) => s + c.remainingQty, 0);
         const totalPiQty = (pi.lines || []).reduce((s, l) => s + (Number(l.qty) || 0), 0);
-        const isApprovedStatus = ['Approved', 'Confirmed', 'In Production'].includes(pi.status);
+        const isApprovedStatus = isCustomerPiApproved(pi) && pi.status !== 'Completed';
         const isEligible =
           (isApprovedStatus && uncoveredCount > 0 && remainingBalanceQty > 0) ||
           (Boolean(editingId) && pi.id === selectedPiId);
@@ -465,6 +568,10 @@ export const POIssueView: React.FC = () => {
 
     const pi = state.customerPIs.find((p) => p.id === piId);
     if (!pi) return;
+    if (!isCustomerPiApproved(pi) && !editingId) {
+      notify(`Blocked: PI ${pi.piNumber} is "${pi.status}". Only Approved PIs can be issued to suppliers.`, 'error');
+      return;
+    }
 
     if (!editingId) {
       setPoNumber(formatIssuePONumber(nextSerial, pi.piNumber, financialYear));
@@ -495,6 +602,14 @@ export const POIssueView: React.FC = () => {
       applySupplierMeta('');
     }
   };
+
+  useEffect(() => {
+    if (initialPiId) {
+      handleSelectPi(initialPiId);
+      onClearInitialPiId?.();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialPiId]);
 
   const handleLineSupplierChange = (lineId: string, newSup: string) => {
     setLines((prev) =>
@@ -627,7 +742,13 @@ export const POIssueView: React.FC = () => {
       notify('Current user role lacks permission to issue or edit POs.', 'error');
       return;
     }
-    if (!poNumber.trim()) {
+    const missingFieldLabel = validateMandatoryDomFields(poFormRef.current);
+    if (missingFieldLabel) {
+      notify(`"${missingFieldLabel}" is mandatory (*). Please enter a value before saving.`, 'error');
+      return;
+    }
+    const poNumberRule = getFieldRule(state.settings, 'po-issue:header-form-v2:poNumber', true);
+    if (poNumberRule.mandatory && !poNumberRule.hidden && !poNumber.trim()) {
       notify('PO Number is required.', 'error');
       return;
     }
@@ -723,7 +844,19 @@ export const POIssueView: React.FC = () => {
         createdAt: existing?.createdAt || new Date().toISOString(),
       };
 
-      upsertSupplierPO(po);
+      if (existing && isPoApprovalLocked(existing)) {
+        const diff = computePoChangeDiff(existing, po);
+        if (diff.hasCommercialChanges) {
+          setPoChangeDraft({ existing, proposed: po });
+          return;
+        }
+      }
+
+      const saveRes = upsertSupplierPO(po);
+      if (!saveRes.ok) {
+        notify(saveRes.error || 'Could not save PO changes.', 'error');
+        return;
+      }
       notify(`Updated PO ${po.poNumber} (${po.status}).`, 'success');
       resetForm([po, ...state.supplierPOs.filter((p) => p.id !== po.id)]);
       return;
@@ -840,12 +973,30 @@ export const POIssueView: React.FC = () => {
       upsertSupplierPO(po);
     }
 
+    let poNotifiedSuffix = '';
+    if (selectedPi && resolvedStatus === 'Issued to Supplier') {
+      const poNums = createdPOs.map((p) => p.poNumber).join(', ');
+      const totalIssuedQty = createdPOs.reduce((s, p) => s + (p.totalQty || 0), 0);
+      const sentNotifs = completeCsRequestsAndNotifyRequesters({
+        requestType: 'PO_ISSUE_REQUEST',
+        piId: selectedPi.id,
+        piNumber: selectedPi.piNumber,
+        docNo: poNums,
+        completedQty: totalIssuedQty,
+        completedBy: currentUser.fullName,
+      });
+      if (sentNotifs.length > 0) {
+        const requesters = Array.from(new Set(sentNotifs.map((n) => n.requestedBy))).join(', ');
+        poNotifiedSuffix = ` · Notified ${requesters}`;
+      }
+    }
+
     notify(
       createdPOs.length > 1
         ? `Auto-created & ${resolvedStatus === 'Issued to Supplier' ? 'Issued' : 'Saved'} ${createdPOs.length} POs: ${createdPOs
             .map((p) => `${p.poNumber} (${p.supplierName})`)
-            .join(', ')}`
-        : `${resolvedStatus === 'Issued to Supplier' ? 'Issued' : 'Saved'} PO ${createdPOs[0].poNumber} (${createdPOs[0].supplierName}).`,
+            .join(', ')}${poNotifiedSuffix}`
+        : `${resolvedStatus === 'Issued to Supplier' ? 'Issued' : 'Saved'} PO ${createdPOs[0].poNumber} (${createdPOs[0].supplierName})${poNotifiedSuffix}.`,
       'success'
     );
     resetForm([...createdPOs, ...state.supplierPOs]);
@@ -918,15 +1069,7 @@ export const POIssueView: React.FC = () => {
     notify(`PO ${po.poNumber} marked as ${nextStatus}.`, 'success');
   };
 
-  const formatPoMailDate = (isoDate?: string): string => {
-    if (!isoDate || !isoDate.trim()) return '—';
-    const clean = isoDate.trim();
-    const match = clean.match(/^(\d{4})-(\d{2})-(\d{2})/);
-    if (match) {
-      return `${match[3]}-${match[2]}-${match[1].slice(-2)}`;
-    }
-    return clean;
-  };
+  const formatPoMailDate = (isoDate?: string): string => formatDate(isoDate);
 
   const resolveSupplierSalutationName = (po: SupplierPO): string => {
     const supMeta = uniqueSuppliers.find(
@@ -1038,7 +1181,7 @@ export const POIssueView: React.FC = () => {
       render: (r) => (
         <div>
           <p className="font-mono-tabular font-bold text-[#9E1B32]">{r.poNumber}</p>
-          <p className="text-[11px] text-[#64748B]">Date: {r.poDate}</p>
+          <p className="text-[11px] text-[#64748B]">Date: {formatDate(r.poDate)}</p>
         </div>
       ),
     },
@@ -1111,23 +1254,42 @@ export const POIssueView: React.FC = () => {
       key: 'status',
       header: 'Status',
       sortValue: (r) => r.status,
-      render: (r) => (
-        <div className="space-y-1">
-          <StatusBadge label={r.status} tone={getToneForStatus(r.status)} />
-          {r.status === 'Draft' && can('Approve') && (
-            <div>
-              <button
-                type="button"
-                onClick={() => handleQuickStatus(r, 'Issued to Supplier')}
-                className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#047857] hover:underline"
-              >
-                <Send className="h-3 w-3" />
-                Issue PO
-              </button>
-            </div>
-          )}
-        </div>
-      ),
+      render: (r) => {
+        const latestReq = poLatestRequestMap.get(r.id);
+        return (
+          <div className="space-y-1">
+            <StatusBadge label={r.status} tone={getToneForStatus(r.status)} />
+            {latestReq && (
+              <div>
+                <span
+                  className={`inline-block rounded border px-1.5 py-0.5 text-[9px] font-bold ${
+                    latestReq.status === 'Pending'
+                      ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]'
+                      : latestReq.status === 'Approved'
+                        ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#047857]'
+                        : 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
+                  }`}
+                  title={latestReq.decisionRemarks || latestReq.summary}
+                >
+                  PO Change: {latestReq.status}
+                </span>
+              </div>
+            )}
+            {r.status === 'Draft' && can('Approve') && (
+              <div>
+                <button
+                  type="button"
+                  onClick={() => handleQuickStatus(r, 'Issued to Supplier')}
+                  className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#047857] hover:underline"
+                >
+                  <Send className="h-3 w-3" />
+                  Issue PO
+                </button>
+              </div>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: 'actions',
@@ -1172,6 +1334,15 @@ export const POIssueView: React.FC = () => {
           </button>
           <button
             type="button"
+            onClick={() => setHistoryPoId(r.id)}
+            className="inline-flex items-center gap-1 rounded-md border border-[#CBD5E1] px-2 py-1 text-[11px] font-semibold text-[#334155] hover:bg-[#F1F5F9]"
+            title="View PO Change History Table"
+          >
+            <History className="h-3 w-3 text-[#1D4ED8]" />
+            <span>History</span>
+          </button>
+          <button
+            type="button"
             onClick={() => handleEditPO(r)}
             className="inline-flex items-center gap-1 rounded-md border border-[#CBD5E1] px-2 py-1 text-[11px] font-semibold text-[#334155] hover:bg-[#F1F5F9]"
             title="Edit PO"
@@ -1179,6 +1350,20 @@ export const POIssueView: React.FC = () => {
             <Edit3 className="h-3 w-3" />
             <span>Edit</span>
           </button>
+          {r.status !== 'Cancelled' && (
+            <button
+              type="button"
+              onClick={() => {
+                setStandaloneTargetPo(r);
+                setStandalonePoChangeOpen(true);
+              }}
+              className="inline-flex items-center gap-1 rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-2 py-1 text-[11px] font-semibold text-[#1D4ED8] hover:bg-[#DBEAFE]"
+              title="Request Price / Product Change for this specific PO (Super Admin approval)"
+            >
+              <ShieldCheck className="h-3 w-3" />
+              <span>Req. Change</span>
+            </button>
+          )}
           {r.status !== 'Cancelled' && r.status !== 'Closed' && (
             <button
               type="button"
@@ -1325,7 +1510,7 @@ export const POIssueView: React.FC = () => {
                             </div>
                             <p className="text-[11px] text-[#475569] truncate">
                               {pi.customerName}
-                              {pi.estCompletionDate ? ` · Req: ${pi.estCompletionDate}` : ''}
+                              {pi.estCompletionDate ? ` · Req: ${formatDate(pi.estCompletionDate)}` : ''}
                             </p>
                           </div>
                           <span className="shrink-0 text-right rounded border border-[#A7F3D0] bg-[#ECFDF5] px-1.5 py-0.5 text-[10px] font-semibold text-[#065F46]">
@@ -1352,7 +1537,6 @@ export const POIssueView: React.FC = () => {
       render: () => (
         <input
           type="text"
-          required
           value={poNumber}
           onChange={(e) => setPoNumber(e.target.value)}
           className={`${inputCls} min-w-0 font-mono-tabular font-bold text-[#9E1B32]`}
@@ -1365,11 +1549,9 @@ export const POIssueView: React.FC = () => {
       labelClassName: labelCls,
       className: 'lg:col-span-2',
       render: () => (
-        <input
-          type="date"
-          required
+        <DateInput
           value={poDate}
-          onChange={(e) => setPoDate(e.target.value)}
+          onChange={setPoDate}
           className={`${inputCls} min-w-0 !px-2`}
         />
       ),
@@ -1380,10 +1562,9 @@ export const POIssueView: React.FC = () => {
       labelClassName: labelCls,
       className: 'lg:col-span-2',
       render: () => (
-        <input
-          type="date"
+        <DateInput
           value={expectedDeliveryDate}
-          onChange={(e) => setExpectedDeliveryDate(e.target.value)}
+          onChange={setExpectedDeliveryDate}
           className={`${inputCls} min-w-0 !px-2`}
         />
       ),
@@ -1433,7 +1614,7 @@ export const POIssueView: React.FC = () => {
           stepNumber="01"
           title={editingId ? `Edit Purchase Order — ${poNumber}` : 'Issue New Purchase Order'}
         >
-          <form onSubmit={(e) => handleSavePO(e, editingId ? status : 'Draft')} className="space-y-3">
+          <form ref={poFormRef} onSubmit={(e) => handleSavePO(e, editingId ? status : 'Draft')} className="space-y-3">
             <ArrangeableFieldGrid
               layoutId="po-issue:header-form-v2"
               items={headerFieldItems}
@@ -1591,8 +1772,7 @@ export const POIssueView: React.FC = () => {
                                   {lineDevSuppliers.length > 0
                                     ? lineDevSuppliers.map((d) => (
                                         <option key={d.supplierName} value={d.supplierName}>
-                                          {d.supplierName} (${d.netPoUnitPriceUsd.toFixed(5)}
-                                          {d.isPreferred ? ' ★' : ''})
+                                          {d.supplierName}
                                         </option>
                                       ))
                                     : uniqueSuppliers.map((s) => (
@@ -1758,29 +1938,165 @@ export const POIssueView: React.FC = () => {
           compact
           stepNumber="02"
           title={`Issued Purchase Orders (${state.supplierPOs.length})`}
+          rightSlot={
+            <button
+              type="button"
+              onClick={() => {
+                setStandaloneTargetPo(null);
+                setStandalonePoChangeOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-2.5 py-1 text-[11px] font-semibold text-[#1D4ED8] hover:bg-[#DBEAFE]"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>Request PO Price / Product Change</span>
+            </button>
+          }
         >
-          <DataTable
-            compact
-            tableId="po-issue-register"
-            data={state.supplierPOs}
-            columns={columns}
-            rowKey={(r) => r.id}
-            searchPlaceholder="Search PO number, supplier, PI ref, buyer..."
-            searchFilter={(r, q) =>
-              `${r.poNumber} ${r.supplierName} ${r.piNumber} ${r.retailer} ${r.status}`
-                .toLowerCase()
-                .includes(q)
-            }
-            emptyTitle="No Purchase Orders Issued Yet"
-            emptyDescription="Select an Approved PI above — PO numbers and developed suppliers auto-populate cleanly."
-          />
+          <div className="space-y-2.5">
+            <ModuleApprovalStatusStrip
+              requestTypes={['PO_CHANGE']}
+              title="Specific PO Change Request Status (Pending / Approved / Rejected)"
+            />
+            <DataTable
+              compact
+              tableId="po-issue-register"
+              data={state.supplierPOs}
+              columns={columns}
+              rowKey={(r) => r.id}
+              searchPlaceholder="Search PO number, supplier, PI ref, buyer..."
+              searchFilter={(r, q) =>
+                `${r.poNumber} ${r.supplierName} ${r.piNumber} ${r.retailer} ${r.status}`
+                  .toLowerCase()
+                  .includes(q)
+              }
+              emptyTitle="No Purchase Orders Issued Yet"
+              emptyDescription="Select an Approved PI above — PO numbers and developed suppliers auto-populate cleanly."
+            />
+          </div>
         </MintSection>
       ),
     },
   ];
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-2.5">
+      {csPoRequests.length > 0 && (
+        <div className="rounded-lg border border-[#FCD34D] bg-[#FFFBEB] overflow-hidden shadow-2xs">
+          <div className="flex items-center justify-between gap-2 px-3 py-2 bg-[#FEF3C7]/80 border-b border-[#FDE68A]">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="inline-flex h-5 min-w-[20px] px-1 items-center justify-center rounded bg-[#D97706] text-white text-[11px] font-extrabold font-mono-tabular shrink-0">
+                {csPoRequests.length}
+              </span>
+              <h3 className="text-xs font-bold text-[#78350F] truncate">
+                Incoming CS PO Issue Requests
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowCsPoTable((prev) => !prev)}
+              className="inline-flex items-center gap-1 rounded border border-[#FCD34D] bg-white px-2 py-0.5 text-[11px] font-semibold text-[#B45309] hover:bg-[#FFFBEB] shrink-0 cursor-pointer"
+            >
+              {showCsPoTable ? (
+                <>
+                  <ChevronUp className="h-3.5 w-3.5" />
+                  <span>Hide</span>
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="h-3.5 w-3.5" />
+                  <span>Show ({csPoRequests.length})</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          {showCsPoTable && (
+            <div className="overflow-x-auto bg-white">
+              <table className="w-full border-collapse text-left text-[11px]">
+                <thead>
+                  <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[10px] font-bold uppercase text-[#475569]">
+                    <th className="px-2.5 py-1.5 whitespace-nowrap">Req # / Priority</th>
+                    <th className="px-2.5 py-1.5 whitespace-nowrap">PI &amp; Customer</th>
+                    <th className="px-2.5 py-1.5 text-right whitespace-nowrap">Req Qty</th>
+                    <th className="px-2.5 py-1.5 whitespace-nowrap">Target Date &amp; Requester</th>
+                    <th className="px-2.5 py-1.5">CS Note</th>
+                    <th className="px-2.5 py-1.5 text-right whitespace-nowrap">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#F1F5F9]">
+                  {csPoRequests.map((req) => (
+                    <tr key={req.id} className="hover:bg-[#FFFBEB]/50">
+                      <td className="px-2.5 py-1.5 whitespace-nowrap">
+                        <p className="font-mono-tabular font-bold text-[#B45309]">
+                          {req.requestNo}
+                        </p>
+                        <span
+                          className={`inline-block rounded px-1 py-0.2 text-[9.5px] font-bold ${
+                            req.priority === 'Urgent'
+                              ? 'bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA]'
+                              : 'bg-[#F1F5F9] text-[#334155]'
+                          }`}
+                        >
+                          {req.priority}
+                        </span>
+                      </td>
+                      <td className="px-2.5 py-1.5">
+                        <p className="font-mono-tabular font-bold text-[#9E1B32] whitespace-nowrap">
+                          {req.piNumber}
+                        </p>
+                        <p className="text-[#0F172A] font-medium truncate max-w-[180px]">
+                          {req.customerName}
+                        </p>
+                      </td>
+                      <td className="px-2.5 py-1.5 text-right font-mono-tabular font-extrabold text-[#B45309] whitespace-nowrap">
+                        {formatNumber(req.totalRequestedQty)} Pcs
+                      </td>
+                      <td className="px-2.5 py-1.5 whitespace-nowrap">
+                        <p className="font-mono-tabular font-semibold text-[#0F172A]">
+                          {formatDate(req.targetDate)}
+                        </p>
+                        <p className="text-[10px] text-[#64748B] truncate max-w-[130px]">
+                          By: {req.requestedBy}
+                        </p>
+                      </td>
+                      <td className="px-2.5 py-1.5 max-w-[240px]">
+                        <p className="text-[#475569] truncate" title={req.remarks}>
+                          {req.remarks || '—'}
+                        </p>
+                      </td>
+                      <td className="px-2.5 py-1.5 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => handleLoadCsPoRequest(req)}
+                            className="inline-flex items-center gap-1 rounded bg-[#D97706] px-2 py-1 text-[10.5px] font-bold text-white hover:bg-[#B45309] cursor-pointer"
+                            title="Load PI & Issue PO"
+                          >
+                            <Send className="h-3 w-3" />
+                            <span>Load</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              updateCsServiceRequestStatus(req.id, 'Completed');
+                              notify(`Marked CS request ${req.requestNo} as completed.`, 'success');
+                            }}
+                            className="rounded border border-[#CBD5E1] bg-white px-1.5 py-1 text-[10.5px] font-semibold text-[#475569] hover:bg-[#F1F5F9] cursor-pointer"
+                            title="Mark Completed"
+                          >
+                            Done
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
       <ArrangeableBlockGrid
         layoutId="po-issue:sections"
         items={pageSections}
@@ -1904,6 +2220,45 @@ export const POIssueView: React.FC = () => {
           </div>
         )}
       </Modal>
+
+      <SpecificPoChangeRequestModal
+        open={Boolean(poChangeDraft) || standalonePoChangeOpen}
+        supplierPOs={state.supplierPOs}
+        artworks={state.artworks}
+        suppliers={state.supplierMasters}
+        grnStock={state.grnStock}
+        supplierBills={state.supplierBills}
+        initialPo={poChangeDraft?.existing || standaloneTargetPo || null}
+        initialProposedPo={poChangeDraft?.proposed || null}
+        onClose={() => {
+          setPoChangeDraft(null);
+          setStandalonePoChangeOpen(false);
+          setStandaloneTargetPo(null);
+        }}
+        onSubmitRequest={({ poId, proposedPo, reason }) => {
+          const res = requestPoChange({ poId, proposedPo, reason });
+          if (!res.ok) {
+            notify(res.error || 'Could not submit PO change request.', 'error');
+            return;
+          }
+          notify(
+            `PO change request for ${proposedPo.poNumber} sent to Super Admin. Existing PO remains unchanged until approved.`,
+            'warning'
+          );
+          if (poChangeDraft) {
+            resetForm();
+          }
+          setPoChangeDraft(null);
+          setStandalonePoChangeOpen(false);
+          setStandaloneTargetPo(null);
+        }}
+      />
+
+      <POHistoryModal
+        po={historyPo}
+        auditLogs={state.auditLogs}
+        onClose={() => setHistoryPoId(null)}
+      />
     </div>
   );
 };

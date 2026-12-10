@@ -1,8 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import { Printer } from 'lucide-react';
 import { Modal } from '../components/ui/Modal';
+import { useErp } from '../context/ErpContext';
 import { SupplierPO } from '../types/erp';
 import { formatNumber } from '../utils/calculations';
+import { MAINETTI_COMPANY_LOGO_PATH } from '../utils/companyLogo';
 
 interface PrintPacketStickersModalProps {
   po: SupplierPO | null;
@@ -26,6 +28,8 @@ export const PrintPacketStickersModal: React.FC<PrintPacketStickersModalProps> =
   onPrinted,
   onClose,
 }) => {
+  const { state } = useErp();
+  const activeLogoUri = state.settings.companyLogoDataUri || MAINETTI_COMPANY_LOGO_PATH;
   const [selectedLineId, setSelectedLineId] = useState<string>('ALL');
 
   const stickers = useMemo<PacketStickerData[]>(() => {
@@ -101,11 +105,18 @@ export const PrintPacketStickersModal: React.FC<PrintPacketStickersModalProps> =
             key={s.key}
             className="page-break-inside-avoid rounded-md border-2 border-[#0F172A] bg-white p-3 text-[#0F172A]"
           >
-            <div className="flex items-center justify-between border-b border-[#0F172A] pb-1.5 mb-2">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#9E1B32]">
-                MAINETTI TLA SOLUTIONS BD
-              </span>
-              <span className="font-mono-tabular text-xs font-extrabold bg-[#0F172A] text-white px-2 py-0.5 rounded">
+            <div className="flex items-center justify-between gap-2 border-b border-[#0F172A] pb-1.5 mb-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <img
+                  src={activeLogoUri}
+                  alt={state.settings.companyName}
+                  className="h-5 w-auto max-w-[90px] object-contain shrink-0 select-none"
+                />
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#9E1B32] truncate">
+                  {state.settings.companyName}
+                </span>
+              </div>
+              <span className="font-mono-tabular text-xs font-extrabold bg-[#0F172A] text-white px-2 py-0.5 rounded shrink-0">
                 PKT {s.packetNoLabel}
               </span>
             </div>

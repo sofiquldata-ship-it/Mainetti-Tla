@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { DateInput } from '../components/ui/DateInput';
 import {
   CopyPlus,
   Download,
@@ -1024,11 +1025,10 @@ export const ArtworkMasterView: React.FC = () => {
                                 onChange={(e) => setForm({ ...form, revision: e.target.value })}
                                 className={`${inputCls} font-mono-tabular`}
                               />
-                              <input
-                                type="date"
+                              <DateInput
                                 value={form.effectiveDate}
-                                onChange={(e) =>
-                                  setForm({ ...form, effectiveDate: e.target.value })
+                                onChange={(val) =>
+                                  setForm({ ...form, effectiveDate: val })
                                 }
                                 className={inputCls}
                               />

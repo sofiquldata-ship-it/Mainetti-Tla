@@ -3,7 +3,7 @@ import React from 'react';
 export type AccentColor = 'crimson' | 'emerald' | 'amber' | 'indigo';
 
 const ACCENT_MAP: Record<AccentColor, string> = {
-  crimson: '#9E1B32',
+  crimson: 'var(--erp-primary, #9E1B32)',
   emerald: '#10B981',
   amber: '#F59E0B',
   indigo: '#6366F1',

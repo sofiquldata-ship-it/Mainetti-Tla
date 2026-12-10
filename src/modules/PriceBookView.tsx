@@ -1,10 +1,17 @@
-import React, { useMemo, useState } from 'react';
-import { Building2, Calculator, Download, Edit3, Globe, Package, Plus, RotateCcw, Save, Scale, Star, Tags, Trash2, Upload, UserPlus, X } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { DateInput } from '../components/ui/DateInput';
+import { Building2, Calculator, Clock, CopyPlus, Download, Edit3, Globe, History, Lock, Package, Plus, RotateCcw, Save, Scale, ShieldCheck, Star, Tags, Trash2, Upload, UserPlus, X } from 'lucide-react';
 import { ArrangeableBlockGrid, ArrangeableFieldGrid } from '../components/ui/ArrangeableGrid';
 import { DataColumn, DataTable } from '../components/ui/DataTable';
 import { MintSection } from '../components/ui/MintSection';
 import { StatusBadge, getToneForStatus } from '../components/ui/StatusBadge';
+import { ModuleApprovalStatusStrip } from '../components/approval/ModuleApprovalStatusStrip';
 import { PriceBookShortcutImportModal } from '../components/pricebook/PriceBookShortcutImportModal';
+import {
+  PriceBookHistoryModal,
+  PriceChangeDecisionModal,
+  PriceChangeRequestModal,
+} from '../components/pricebook/PriceBookHistoryAndApprovalModals';
 import { useErp } from '../context/ErpContext';
 import {
   ApprovalStatus,
@@ -17,11 +24,19 @@ import {
 } from '../types/erp';
 import {
   calculateSupplierPriceTax,
+  formatDate,
+  formatDateTime,
   getNextRetailerCode,
   getNextSupplierCode,
 } from '../utils/calculations';
 import { validateDuplicateActivePriceBook } from '../services/erpEngine';
 import { exportPriceBookToExcel } from '../utils/excel';
+import {
+  PendingPriceChangeProposal,
+  computePriceBookChangeDiff,
+  countPriceBookHistoryEvents,
+  getAllPendingPriceChangeProposals,
+} from '../utils/priceBookAuditGuard';
 import { FILTER_CONTROL_CLS, FORM_INPUT_CLS, FORM_LABEL_CLS } from '../utils/uiStyles';
 
 const cleanTypingUpper = (value: string): string =>
@@ -117,21 +132,83 @@ const EMPTY_PB = (): PriceBookFormState => ({
   effectiveTo: '',
 });
 
+const buildClonedSupplierForm = (
+  source: Pick<
+    PriceBookFormState,
+    | 'supplierName'
+    | 'supplierAddress'
+    | 'contactPerson'
+    | 'phone'
+    | 'email'
+    | 'ccEmails'
+    | 'retailer'
+    | 'agreedLeadTimeWd'
+    | 'approvalStatus'
+    | 'inputCurrency'
+    | 'taxMode'
+    | 'conversionRate'
+    | 'vatRatePct'
+    | 'tdsRatePct'
+    | 'vdsRatePct'
+    | 'effectiveFrom'
+    | 'effectiveTo'
+  >
+): PriceBookFormState => ({
+  ...EMPTY_PB(),
+  supplierName: source.supplierName,
+  supplierAddress: source.supplierAddress,
+  contactPerson: source.contactPerson,
+  phone: source.phone,
+  email: source.email,
+  ccEmails: source.ccEmails,
+  retailer: source.retailer,
+  agreedLeadTimeWd: source.agreedLeadTimeWd,
+  approvalStatus: source.approvalStatus,
+  inputCurrency: source.inputCurrency,
+  taxMode: source.taxMode,
+  conversionRate: source.conversionRate,
+  vatRatePct: source.vatRatePct,
+  tdsRatePct: source.tdsRatePct,
+  vdsRatePct: source.vdsRatePct,
+  effectiveFrom: source.effectiveFrom,
+  effectiveTo: source.effectiveTo,
+});
+
 export const PriceBookView: React.FC = () => {
   const {
     state,
+    currentUser,
     can,
     upsertPriceBook,
+    requestPriceBookChange,
+    approvePriceBookChange,
+    rejectPriceBookChange,
     deletePriceBook,
     upsertSupplierMaster,
     upsertRetailerMaster,
     upsertProductOption,
     notify,
   } = useErp();
+  const isSuperAdmin = currentUser.role === 'Super Admin';
   const [form, setForm] = useState<PriceBookFormState>(() => EMPTY_PB());
+  const [clonedFromInfo, setClonedFromInfo] = useState<{
+    supplierName: string;
+    sourceProductCode?: string;
+  } | null>(null);
+  const productCodeInputRef = useRef<HTMLInputElement | null>(null);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [retailerFilter, setRetailerFilter] = useState('ALL');
   const [compareProductCode, setCompareProductCode] = useState<string | null>(null);
+  const [historyItemId, setHistoryItemId] = useState<string | null>(null);
+  const [pendingRequestDraft, setPendingRequestDraft] = useState<{
+    existing: PriceBookItem;
+    proposed: PriceBookItem;
+  } | null>(null);
+  const [decisionTarget, setDecisionTarget] = useState<{
+    item: PriceBookItem;
+    proposal: PendingPriceChangeProposal;
+  } | null>(null);
+  const [deleteConfirmItem, setDeleteConfirmItem] = useState<PriceBookItem | null>(null);
   const [newSupplierModalOpen, setNewSupplierModalOpen] = useState(false);
   const [editingSupplierId, setEditingSupplierId] = useState<string | null>(null);
   const [newSupForm, setNewSupForm] = useState<Omit<SupplierMaster, 'id' | 'supplierCode'>>({
@@ -602,8 +679,13 @@ export const PriceBookView: React.FC = () => {
     ]
   );
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const focusProductCodeField = () => {
+    window.setTimeout(() => {
+      productCodeInputRef.current?.focus();
+    }, 120);
+  };
+
+  const savePriceBookEntry = (keepSupplierAfterSave: boolean) => {
     if (!can(form.id ? 'Edit' : 'Create')) {
       notify('Current user role lacks permission to save Price Book entries.', 'error');
       return;
@@ -718,6 +800,18 @@ export const PriceBookView: React.FC = () => {
       updatedAt: new Date().toISOString(),
     };
 
+    if (form.id) {
+      const existingEntry = state.priceBook.find((p) => p.id === form.id);
+      if (existingEntry) {
+        const diff = computePriceBookChangeDiff(existingEntry, item);
+        if (diff.hasPriceChanges) {
+          // Price/tax changes on existing Price Book entries MUST go through approval workflow
+          setPendingRequestDraft({ existing: existingEntry, proposed: item });
+          return;
+        }
+      }
+    }
+
     if (item.isPreferred) {
       state.priceBook
         .filter(
@@ -732,16 +826,151 @@ export const PriceBookView: React.FC = () => {
         });
     }
 
-    upsertPriceBook(item);
+    const res = upsertPriceBook(item);
+    if (!res.ok) {
+      if (res.requiresApproval && form.id) {
+        const existingEntry = state.priceBook.find((p) => p.id === form.id);
+        if (existingEntry) {
+          setPendingRequestDraft({ existing: existingEntry, proposed: item });
+          return;
+        }
+      }
+      notify(res.error || 'Could not save Price Book entry.', 'error');
+      return;
+    }
+
     notify(
-      form.id
-        ? `Updated Price Book entry for ${item.productCode}`
+      keepSupplierAfterSave
+        ? `Saved ${item.productCode} for ${item.supplierName}. Supplier info kept — enter next product.`
+        : form.id
+        ? `Updated Price Book details for ${item.productCode} (logged to database history)`
         : createdSupplierCode
         ? `Added new supplier ${item.supplierName} (${createdSupplierCode}) & saved Price Book (${item.productCode})`
         : `Saved Price Book entry for ${item.supplierName} (${item.productCode})`
     );
     setShowAllBuyerOptions(false);
-    setForm(EMPTY_PB());
+    if (keepSupplierAfterSave) {
+      setForm(
+        buildClonedSupplierForm({
+          supplierName: item.supplierName,
+          supplierAddress: item.supplierAddress,
+          contactPerson: item.contactPerson,
+          phone: item.phone,
+          email: item.email,
+          ccEmails: item.ccEmails,
+          retailer: item.retailer,
+          agreedLeadTimeWd: String(item.agreedLeadTimeWd),
+          approvalStatus: item.approvalStatus,
+          inputCurrency: item.inputCurrency,
+          taxMode: item.taxMode || 'Inclusive',
+          conversionRate: form.conversionRate || String(item.conversionRate),
+          vatRatePct: form.vatRatePct || String(item.vatRatePct),
+          tdsRatePct: form.tdsRatePct || String(item.tdsRatePct ?? 5),
+          vdsRatePct: form.vdsRatePct || String(item.vdsRatePct ?? 10),
+          effectiveFrom: item.effectiveFrom || '',
+          effectiveTo: item.effectiveTo || '',
+        })
+      );
+      setClonedFromInfo({
+        supplierName: item.supplierName,
+        sourceProductCode: item.productCode,
+      });
+      focusProductCodeField();
+    } else {
+      setClonedFromInfo(null);
+      setForm(EMPTY_PB());
+    }
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    savePriceBookEntry(false);
+  };
+
+  const handleCloneKeepSupplier = (row: PriceBookItem) => {
+    if (!can('Create')) {
+      notify('Current user role lacks permission to create Price Book entries.', 'error');
+      return;
+    }
+    const matchedSup = state.supplierMasters.find(
+      (s) => cleanFinalUpper(s.name) === cleanFinalUpper(row.supplierName)
+    );
+    const matchedRet = state.settings.retailers.find(
+      (r) => cleanFinalUpper(r) === cleanFinalUpper(row.retailer)
+    );
+    const resolvedSupplierName = matchedSup ? matchedSup.name : cleanFinalUpper(row.supplierName);
+    setShowAllBuyerOptions(false);
+    setForm(
+      buildClonedSupplierForm({
+        supplierName: resolvedSupplierName,
+        supplierAddress: matchedSup ? matchedSup.address : row.supplierAddress,
+        contactPerson: matchedSup ? matchedSup.contactPerson : row.contactPerson,
+        phone: matchedSup ? matchedSup.phone : row.phone,
+        email: matchedSup ? matchedSup.email : row.email,
+        ccEmails: matchedSup ? matchedSup.ccEmails : row.ccEmails,
+        retailer: matchedRet || cleanFinalUpper(row.retailer),
+        agreedLeadTimeWd: String(row.agreedLeadTimeWd || matchedSup?.leadTimeWd || 7),
+        approvalStatus: row.approvalStatus,
+        inputCurrency: row.inputCurrency,
+        taxMode: row.taxMode || 'Inclusive',
+        conversionRate: String(row.conversionRate),
+        vatRatePct: String(row.vatRatePct),
+        tdsRatePct: String(row.tdsRatePct ?? 5),
+        vdsRatePct: String(row.vdsRatePct ?? 10),
+        effectiveFrom: row.effectiveFrom || '',
+        effectiveTo: row.effectiveTo || '',
+      })
+    );
+    setClonedFromInfo({
+      supplierName: resolvedSupplierName,
+      sourceProductCode: cleanFinalUpper(row.productCode),
+    });
+    notify(
+      `Cloned supplier "${resolvedSupplierName}" — enter new Product Code, Specs & Price to save.`
+    );
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    focusProductCodeField();
+  };
+
+  const handleCloneFromCurrentForm = () => {
+    if (!can('Create')) {
+      notify('Current user role lacks permission to create Price Book entries.', 'error');
+      return;
+    }
+    const resolvedSupplierName = cleanFinalUpper(form.supplierName);
+    if (!resolvedSupplierName) {
+      notify('Select a Supplier first to clone supplier info.', 'error');
+      return;
+    }
+    const sourceCode = cleanFinalUpper(form.productCode);
+    setShowAllBuyerOptions(false);
+    setForm(
+      buildClonedSupplierForm({
+        supplierName: form.supplierName,
+        supplierAddress: form.supplierAddress,
+        contactPerson: form.contactPerson,
+        phone: form.phone,
+        email: form.email,
+        ccEmails: form.ccEmails,
+        retailer: form.retailer,
+        agreedLeadTimeWd: form.agreedLeadTimeWd,
+        approvalStatus: form.approvalStatus,
+        inputCurrency: form.inputCurrency,
+        taxMode: form.taxMode,
+        conversionRate: form.conversionRate,
+        vatRatePct: form.vatRatePct,
+        tdsRatePct: form.tdsRatePct,
+        vdsRatePct: form.vdsRatePct,
+        effectiveFrom: form.effectiveFrom,
+        effectiveTo: form.effectiveTo,
+      })
+    );
+    setClonedFromInfo({
+      supplierName: resolvedSupplierName,
+      sourceProductCode: sourceCode || undefined,
+    });
+    notify(`Supplier info kept for "${resolvedSupplierName}" — enter new Product details & save.`);
+    focusProductCodeField();
   };
 
   const handleEdit = (row: PriceBookItem) => {
@@ -752,6 +981,7 @@ export const PriceBookView: React.FC = () => {
       (r) => cleanFinalUpper(r) === cleanFinalUpper(row.retailer)
     );
     setShowAllBuyerOptions(false);
+    setClonedFromInfo(null);
     setForm({
       id: row.id,
       supplierName: matchedSup ? matchedSup.name : cleanFinalUpper(row.supplierName),
@@ -1401,13 +1631,43 @@ export const PriceBookView: React.FC = () => {
     notify(`Added UOM "${payload.name}" (${payload.code}) to Product Master.`, 'success');
   };
 
+  const pendingApprovals = useMemo(
+    () => getAllPendingPriceChangeProposals(state.priceBook, state.auditLogs),
+    [state.priceBook, state.auditLogs]
+  );
+
+  const pendingProposalById = useMemo(() => {
+    const map = new Map<string, PendingPriceChangeProposal>();
+    for (const entry of pendingApprovals) {
+      map.set(entry.item.id, entry.proposal);
+    }
+    return map;
+  }, [pendingApprovals]);
+
+  const historyCountById = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const pb of state.priceBook) {
+      map.set(pb.id, countPriceBookHistoryEvents(pb, state.auditLogs));
+    }
+    return map;
+  }, [state.priceBook, state.auditLogs]);
+
+  const activeHistoryItem = useMemo(
+    () => (historyItemId ? state.priceBook.find((p) => p.id === historyItemId) || null : null),
+    [historyItemId, state.priceBook]
+  );
+
   const filteredItems = useMemo(() => {
     return state.priceBook.filter((p) => {
-      if (statusFilter !== 'ALL' && p.approvalStatus !== statusFilter) return false;
+      if (statusFilter === 'PENDING_PRICE') {
+        if (!pendingProposalById.has(p.id)) return false;
+      } else if (statusFilter !== 'ALL' && p.approvalStatus !== statusFilter) {
+        return false;
+      }
       if (retailerFilter !== 'ALL' && p.retailer !== retailerFilter) return false;
       return true;
     });
-  }, [state.priceBook, statusFilter, retailerFilter]);
+  }, [state.priceBook, statusFilter, retailerFilter, pendingProposalById]);
 
   const columns: DataColumn<PriceBookItem>[] = [
     {
@@ -1510,54 +1770,102 @@ export const PriceBookView: React.FC = () => {
       key: 'status',
       header: 'Approval & Validity',
       sortValue: (r) => r.approvalStatus,
-      render: (r) => (
-        <div>
-          <StatusBadge label={r.approvalStatus} tone={getToneForStatus(r.approvalStatus)} />
-          <p className="text-[10px] font-mono-tabular text-[#64748B] mt-0.5">
-            {r.effectiveFrom || '—'} → {r.effectiveTo || '—'}
-          </p>
-        </div>
-      ),
+      render: (r) => {
+        const pending = pendingProposalById.get(r.id);
+        return (
+          <div>
+            <div className="flex flex-wrap items-center gap-1">
+              <StatusBadge label={r.approvalStatus} tone={getToneForStatus(r.approvalStatus)} />
+              {pending && (
+                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#FFFBEB] border border-[#F59E0B] text-[9px] font-bold text-[#B45309]">
+                  <Clock className="h-2.5 w-2.5" />
+                  Price Approval Pending
+                </span>
+              )}
+            </div>
+            {pending && (
+              <p className="text-[10px] font-mono-tabular font-semibold text-[#B45309] mt-0.5">
+                Proposed: ${pending.proposedItem.netPoUnitPriceUsd.toFixed(5)}
+              </p>
+            )}
+            <p className="text-[10px] font-mono-tabular text-[#64748B] mt-0.5">
+              {formatDate(r.effectiveFrom)} → {formatDate(r.effectiveTo)}
+            </p>
+          </div>
+        );
+      },
     },
     {
       key: 'actions',
       header: 'Actions',
       align: 'right',
-      render: (r) => (
-        <div className="inline-flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setCompareProductCode(r.productCode)}
-            className="p-1.5 rounded-md border border-[#CBD5E1] text-[#334155] hover:bg-[#F1F5F9]"
-            title="Compare Suppliers for this Product"
-          >
-            <Scale className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => handleEdit(r)}
-            className="p-1.5 rounded-md border border-[#CBD5E1] text-[#334155] hover:bg-[#F1F5F9]"
-            title="Edit Price Book"
-          >
-            <Edit3 className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (!can('Delete Draft')) {
-                notify('Permission denied.', 'error');
-                return;
-              }
-              deletePriceBook(r.id);
-              notify(`Removed ${r.productCode} (${r.supplierName}) from Price Book`, 'info');
-            }}
-            className="p-1.5 rounded-md border border-[#FECACA] text-[#B91C1C] hover:bg-[#FEF2F2]"
-            title="Delete Entry"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      ),
+      render: (r) => {
+        const pending = pendingProposalById.get(r.id);
+        const histCount = historyCountById.get(r.id) || 0;
+        return (
+          <div className="inline-flex items-center gap-1">
+            {pending && isSuperAdmin && (
+              <button
+                type="button"
+                onClick={() => setDecisionTarget({ item: r, proposal: pending })}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#059669] text-white text-[10px] font-bold hover:bg-[#047857]"
+                title="Super Admin: Review & Approve / Reject Pending Price Change"
+              >
+                <ShieldCheck className="h-3 w-3" />
+                <span>Review</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setHistoryItemId(r.id)}
+              className="inline-flex items-center gap-1 px-1.5 py-1 rounded-md border border-[#CBD5E1] text-[#334155] hover:bg-[#F1F5F9] text-[10px] font-semibold"
+              title="View Complete Database Change & Price Approval History"
+            >
+              <History className="h-3.5 w-3.5 text-[#1D4ED8]" />
+              {histCount > 0 && <span className="tabular-nums">{histCount}</span>}
+            </button>
+            <button
+              type="button"
+              onClick={() => setCompareProductCode(r.productCode)}
+              className="p-1.5 rounded-md border border-[#CBD5E1] text-[#334155] hover:bg-[#F1F5F9]"
+              title="Compare Suppliers for this Product"
+            >
+              <Scale className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => handleCloneKeepSupplier(r)}
+              className="inline-flex items-center gap-1 px-1.5 py-1 rounded-md border border-[#BFDBFE] bg-[#EFF6FF] text-[#1D4ED8] hover:bg-[#DBEAFE] text-[10px] font-semibold"
+              title="Clone Supplier Info & Add New Product"
+            >
+              <CopyPlus className="h-3.5 w-3.5" />
+              <span>Clone</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleEdit(r)}
+              className="p-1.5 rounded-md border border-[#CBD5E1] text-[#334155] hover:bg-[#F1F5F9]"
+              title="Edit Price Book (Price edits require Approval)"
+            >
+              <Edit3 className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (!can('Delete Draft')) {
+                  notify('Permission denied.', 'error');
+                  return;
+                }
+                setDeleteConfirmItem(r);
+              }}
+              className="p-1.5 rounded-md border border-[#FECACA] text-[#B91C1C] hover:bg-[#FEF2F2]"
+              title="Delete Entry"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        );
+      },
     },
   ];
 
@@ -1763,6 +2071,7 @@ export const PriceBookView: React.FC = () => {
       render: () => (
         <>
           <input
+            ref={productCodeInputRef}
             type="text"
             required
             list="artwork-product-codes"
@@ -1771,7 +2080,12 @@ export const PriceBookView: React.FC = () => {
             onBlur={(e) =>
               setForm((prev) => ({ ...prev, productCode: cleanFinalUpper(e.target.value) }))
             }
-            className={`${inputCls} uppercase font-mono-tabular`}
+            placeholder={clonedFromInfo ? 'Enter new Product Code...' : undefined}
+            className={`${inputCls} uppercase font-mono-tabular ${
+              clonedFromInfo && !form.productCode
+                ? 'border-[#2563EB] ring-1 ring-[#93C5FD] bg-[#EFF6FF]/40'
+                : ''
+            }`}
           />
           <datalist id="artwork-product-codes">
             {productCodeDirectory.map((item) => (
@@ -2024,10 +2338,9 @@ export const PriceBookView: React.FC = () => {
       label: 'Effective From',
       labelClassName: 'block text-[11px] font-semibold text-[#334155]',
       render: () => (
-        <input
-          type="date"
+        <DateInput
           value={form.effectiveFrom}
-          onChange={(e) => setForm({ ...form, effectiveFrom: e.target.value })}
+          onChange={(val) => setForm({ ...form, effectiveFrom: val })}
           className={inputCls}
         />
       ),
@@ -2037,10 +2350,9 @@ export const PriceBookView: React.FC = () => {
       label: 'Effective To',
       labelClassName: 'block text-[11px] font-semibold text-[#334155]',
       render: () => (
-        <input
-          type="date"
+        <DateInput
           value={form.effectiveTo}
-          onChange={(e) => setForm({ ...form, effectiveTo: e.target.value })}
+          onChange={(val) => setForm({ ...form, effectiveTo: val })}
           className={inputCls}
         />
       ),
@@ -2100,6 +2412,15 @@ export const PriceBookView: React.FC = () => {
 
   const taxEnginePanel = (
     <div className="rounded-md border border-[#A7F3D0] bg-white p-3 space-y-2">
+      {isEditing && (
+        <div className="rounded border border-[#FDE68A] bg-[#FFFBEB] px-2.5 py-1.5 text-[11px] text-[#78350F] flex items-center gap-1.5">
+          <Lock className="h-3.5 w-3.5 text-[#D97706] shrink-0" />
+          <span>
+            <strong>Price Change Control (Super Admin Only):</strong> Modifying any buying price, currency, FX rate, tax %, or selling price on an existing item submits a{' '}
+            <strong>Pending Approval Request</strong> for <strong>Super Admin</strong>. Approved prices apply <strong>ONLY to NEW POs</strong> — existing & completed POs keep their original rate.
+          </span>
+        </div>
+      )}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2 text-xs font-bold text-[#065F46]">
           <Calculator className="h-4 w-4 text-[#10B981]" />
@@ -2332,10 +2653,44 @@ export const PriceBookView: React.FC = () => {
         title={
           form.id
             ? `Edit Price Book (${form.supplierName} — ${form.productCode})`
+            : clonedFromInfo
+            ? `Clone Product Entry (Supplier Kept: ${clonedFromInfo.supplierName})`
             : 'Supplier Master & Auto Tax/Currency Pricing'
         }
       >
         <form onSubmit={handleSubmit} className="space-y-2.5">
+          {clonedFromInfo && !form.id && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-2 text-xs text-[#1E3A8A]">
+              <div className="flex items-center gap-2 min-w-0">
+                <CopyPlus className="h-4 w-4 text-[#1D4ED8] shrink-0" />
+                <p className="leading-snug">
+                  <span className="font-bold">Supplier info cloned for {clonedFromInfo.supplierName}</span>
+                  {clonedFromInfo.sourceProductCode ? (
+                    <span className="text-[#3B82F6] font-mono-tabular">
+                      {' '}
+                      (from {clonedFromInfo.sourceProductCode})
+                    </span>
+                  ) : null}
+                  <span className="text-[#1E40AF]">
+                    {' '}
+                    — Supplier, tax & currency settings are pre-filled. Just enter the new Product details & save.
+                  </span>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setClonedFromInfo(null);
+                  setShowAllBuyerOptions(false);
+                  setForm(EMPTY_PB());
+                }}
+                className="inline-flex items-center gap-1 rounded border border-[#93C5FD] bg-white px-2 py-0.5 text-[11px] font-semibold text-[#1D4ED8] hover:bg-[#DBEAFE] shrink-0"
+              >
+                <X className="h-3 w-3" />
+                <span>Clear All</span>
+              </button>
+            </div>
+          )}
           {/* Main 6-Column Grid: 3 Rows of 6 Uniform Equal-Width Fields */}
           <ArrangeableFieldGrid
             layoutId="pricebook:main-form"
@@ -2480,8 +2835,9 @@ export const PriceBookView: React.FC = () => {
           {/* Live Tax & Currency Engine Panel */}
           {taxEnginePanel}
 
-          <div className="flex items-center justify-end gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             {(form.id ||
+              clonedFromInfo ||
               form.supplierName ||
               form.productCode ||
               form.retailer ||
@@ -2508,12 +2864,35 @@ export const PriceBookView: React.FC = () => {
                 type="button"
                 onClick={() => {
                   setShowAllBuyerOptions(false);
+                  setClonedFromInfo(null);
                   setForm(EMPTY_PB());
                 }}
                 className="inline-flex items-center gap-1.5 rounded-md border border-[#94A3B8] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#334155] hover:bg-[#F1F5F9]"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 <span>{form.id ? 'Cancel Edit' : 'Clear Form'}</span>
+              </button>
+            )}
+            {form.id && form.supplierName && (
+              <button
+                type="button"
+                onClick={handleCloneFromCurrentForm}
+                className="inline-flex items-center gap-1.5 rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-3.5 py-1.5 text-xs font-semibold text-[#1D4ED8] hover:bg-[#DBEAFE] transition-colors"
+                title="Keep Supplier info and clear Product details to add another product"
+              >
+                <CopyPlus className="h-3.5 w-3.5" />
+                <span>Clone Supplier (New Product)</span>
+              </button>
+            )}
+            {!form.id && form.supplierName && (
+              <button
+                type="button"
+                onClick={() => savePriceBookEntry(true)}
+                className="inline-flex items-center gap-1.5 rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-3.5 py-1.5 text-xs font-semibold text-[#1D4ED8] hover:bg-[#DBEAFE] transition-colors"
+                title="Save this product and keep Supplier info pre-filled for the next product"
+              >
+                <CopyPlus className="h-3.5 w-3.5" />
+                <span>Save &amp; Add Next Product</span>
               </button>
             )}
             <button
@@ -2526,6 +2905,101 @@ export const PriceBookView: React.FC = () => {
           </div>
         </form>
       </MintSection>
+
+      {/* Pending Price Change Approvals Queue */}
+      {pendingApprovals.length > 0 && (
+        <div className="rounded-lg border border-[#F59E0B] bg-[#FFFBEB] p-3.5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Clock className="h-4 w-4 text-[#D97706]" />
+              <div>
+                <h3 className="text-xs font-bold text-[#78350F]">
+                  Pending Supplier Price Change Approvals ({pendingApprovals.length})
+                </h3>
+              </div>
+            </div>
+            {!isSuperAdmin && (
+              <span className="text-[11px] font-semibold text-[#B45309] bg-white border border-[#FDE68A] rounded px-2 py-0.5">
+                Awaiting Super Admin Approval Only
+              </span>
+            )}
+          </div>
+          <div className="overflow-x-auto rounded-md border border-[#FDE68A] bg-white">
+            <table className="w-full text-xs border-collapse">
+              <thead>
+                <tr className="bg-[#FEF3C7]/60 text-[10px] uppercase text-[#78350F] border-b border-[#FDE68A]">
+                  <th className="py-1.5 px-2.5 text-left">Product & Supplier</th>
+                  <th className="py-1.5 px-2.5 text-right">Current Net PO</th>
+                  <th className="py-1.5 px-2.5 text-right">Proposed Net PO</th>
+                  <th className="py-1.5 px-2.5 text-left">Requested By & Time</th>
+                  <th className="py-1.5 px-2.5 text-left">Reason</th>
+                  <th className="py-1.5 px-2.5 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#FEF3C7]">
+                {pendingApprovals.map(({ item, proposal }) => (
+                  <tr key={proposal.requestLogId} className="hover:bg-[#FFFBEB]/50">
+                    <td className="py-2 px-2.5">
+                      <p className="font-mono-tabular font-bold text-[#9E1B32]">{item.productCode}</p>
+                      <p className="text-[11px] text-[#334155]">
+                        {item.supplierName} · {item.retailer}
+                      </p>
+                    </td>
+                    <td className="py-2 px-2.5 text-right font-mono-tabular text-[#475569]">
+                      <p>${item.netPoUnitPriceUsd.toFixed(5)}</p>
+                      <p className="text-[10px] text-[#64748B]">
+                        Sell ${item.sellingPriceUsd.toFixed(5)}
+                      </p>
+                    </td>
+                    <td className="py-2 px-2.5 text-right font-mono-tabular font-bold text-[#065F46]">
+                      <p>${proposal.proposedItem.netPoUnitPriceUsd.toFixed(5)}</p>
+                      <p className="text-[10px] text-[#047857]">
+                        Sell ${proposal.proposedItem.sellingPriceUsd.toFixed(5)}
+                      </p>
+                    </td>
+                    <td className="py-2 px-2.5 text-[11px]">
+                      <p className="font-semibold text-[#0F172A]">{proposal.requestedBy}</p>
+                      <p className="font-mono-tabular text-[10px] text-[#64748B]">
+                        {formatDateTime(proposal.requestedAt)}
+                      </p>
+                    </td>
+                    <td className="py-2 px-2.5 text-[11px] text-[#334155] max-w-[240px]">
+                      {proposal.reason}
+                    </td>
+                    <td className="py-2 px-2.5 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setHistoryItemId(item.id)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#CBD5E1] text-[11px] font-semibold text-[#334155] hover:bg-[#F8FAFC]"
+                        >
+                          <History className="h-3 w-3 text-[#1D4ED8]" />
+                          <span>History</span>
+                        </button>
+                        {isSuperAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => setDecisionTarget({ item, proposal })}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#059669] hover:bg-[#047857] text-white text-[11px] font-semibold"
+                          >
+                            <ShieldCheck className="h-3.5 w-3.5" />
+                            <span>Approve / Reject</span>
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      <ModuleApprovalStatusStrip
+        requestTypes={['PRICE_BOOK_CHANGE']}
+        title="Price Book Change Request Status (Pending / Approved / Rejected)"
+      />
 
       {/* Section 02: Price Book Table */}
       <MintSection
@@ -2578,6 +3052,9 @@ export const PriceBookView: React.FC = () => {
                 <option value="ALL">All Statuses</option>
                 <option value="Approved">Approved</option>
                 <option value="Under Development">Under Development</option>
+                <option value="PENDING_PRICE">
+                  Pending Price Approval ({pendingApprovals.length})
+                </option>
               </select>
             </>
           }
@@ -2653,7 +3130,7 @@ export const PriceBookView: React.FC = () => {
                           {(row.moq || 0).toLocaleString()}
                         </td>
                         <td className="py-2.5 px-3 font-mono-tabular text-[11px] text-[#64748B]">
-                          {row.effectiveFrom || '—'} → {row.effectiveTo || '—'}
+                          {formatDate(row.effectiveFrom)} → {formatDate(row.effectiveTo)}
                         </td>
                         <td className="py-2.5 px-3 text-center">
                           <StatusBadge
@@ -2987,7 +3464,7 @@ export const PriceBookView: React.FC = () => {
                 <div>
                   <h2 className="text-sm font-bold">Add New Retailer Master</h2>
                   <p className="text-[11px] text-white/80 font-mono-tabular">
-                    Retailer Code: {nextRetailerCode} (Auto) — Synced across Master Data Hub, Product Master & Price Book
+                    Retailer Code: {nextRetailerCode} (Auto) — Synced across Master Data, Product Master &amp; Price Book
                   </p>
                 </div>
               </div>
@@ -3440,6 +3917,129 @@ export const PriceBookView: React.FC = () => {
         open={shortcutImportOpen}
         onClose={() => setShortcutImportOpen(false)}
       />
+
+      <PriceBookHistoryModal
+        item={activeHistoryItem}
+        auditLogs={state.auditLogs}
+        supplierPOs={state.supplierPOs}
+        canApprove={isSuperAdmin}
+        onClose={() => setHistoryItemId(null)}
+        onReviewPending={(item, proposal) => {
+          setHistoryItemId(null);
+          setDecisionTarget({ item, proposal });
+        }}
+      />
+
+      <PriceChangeRequestModal
+        existingItem={pendingRequestDraft?.existing || null}
+        proposedItem={pendingRequestDraft?.proposed || null}
+        supplierPOs={state.supplierPOs}
+        onClose={() => setPendingRequestDraft(null)}
+        onSubmitRequest={(reason, targetPoNumber) => {
+          if (!pendingRequestDraft) return;
+          const res = requestPriceBookChange({
+            pbId: pendingRequestDraft.existing.id,
+            proposedItem: pendingRequestDraft.proposed,
+            reason,
+            targetPoNumber,
+          });
+          if (!res.ok) {
+            notify(res.error || 'Could not submit price change request.', 'error');
+            return;
+          }
+          notify(
+            `Price change request submitted for ${pendingRequestDraft.existing.productCode} (${pendingRequestDraft.existing.supplierName})${targetPoNumber ? ` referencing PO ${targetPoNumber}` : ''}. Current price stays active until Super Admin approves.`,
+            'warning'
+          );
+          setPendingRequestDraft(null);
+          setShowAllBuyerOptions(false);
+          setForm(EMPTY_PB());
+        }}
+      />
+
+      <PriceChangeDecisionModal
+        item={decisionTarget?.item || null}
+        proposal={decisionTarget?.proposal || null}
+        supplierPOs={state.supplierPOs}
+        onClose={() => setDecisionTarget(null)}
+        onApprove={(remarks) => {
+          if (!decisionTarget) return;
+          const res = approvePriceBookChange(decisionTarget.item.id, remarks);
+          if (!res.ok) {
+            notify(res.error || 'Could not approve price change.', 'error');
+            return;
+          }
+          notify(
+            `Approved new price ($${decisionTarget.proposal.proposedItem.netPoUnitPriceUsd.toFixed(5)}) for ${decisionTarget.item.productCode} — effective for NEW POs only. Old POs remain locked at original rate.`,
+            'success'
+          );
+          setDecisionTarget(null);
+        }}
+        onReject={(remarks) => {
+          if (!decisionTarget) return;
+          const res = rejectPriceBookChange(decisionTarget.item.id, remarks);
+          if (!res.ok) {
+            notify(res.error || 'Could not reject price change.', 'error');
+            return;
+          }
+          notify(
+            `Rejected price change request for ${decisionTarget.item.productCode}. Original price retained.`,
+            'info'
+          );
+          setDecisionTarget(null);
+        }}
+      />
+
+      {deleteConfirmItem && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-xl bg-white shadow-2xl border border-[#E2E8F0] overflow-hidden">
+            <div className="px-5 py-3.5 bg-[#B91C1C] text-white flex items-center justify-between">
+              <h3 className="text-sm font-bold">Confirm Price Book Deletion</h3>
+              <button
+                type="button"
+                onClick={() => setDeleteConfirmItem(null)}
+                className="p-1 rounded hover:bg-white/15"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 text-xs text-[#334155]">
+              <p>
+                Remove <strong className="text-[#0F172A]">{deleteConfirmItem.productCode}</strong> (
+                {deleteConfirmItem.supplierName} · {deleteConfirmItem.retailer}) from the Supplier
+                Price Book?
+              </p>
+              <p className="text-[11px] text-[#64748B]">
+                Existing/completed POs using this item will NOT be affected, and this deletion will
+                be permanently logged in the SQL Server audit trail.
+              </p>
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#E2E8F0]">
+                <button
+                  type="button"
+                  onClick={() => setDeleteConfirmItem(null)}
+                  className="rounded-md border border-[#CBD5E1] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#334155] hover:bg-[#F8FAFC]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    deletePriceBook(deleteConfirmItem.id);
+                    notify(
+                      `Removed ${deleteConfirmItem.productCode} (${deleteConfirmItem.supplierName}) from Price Book (logged to database history).`,
+                      'info'
+                    );
+                    setDeleteConfirmItem(null);
+                  }}
+                  className="rounded-md bg-[#DC2626] hover:bg-[#B91C1C] px-4 py-1.5 text-xs font-semibold text-white"
+                >
+                  Confirm Delete
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

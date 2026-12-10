@@ -10,7 +10,10 @@ export type ProductOptionCategory =
   | 'Fold / Finish Type'
   | 'Mushak Product Type'
   | 'Unit of Measure'
-  | 'Material / Substrate';
+  | 'Material / Substrate'
+  | 'Payment Term'
+  | 'Shipping Term'
+  | 'Shipping Mode';
 
 export interface ProductOptionMaster {
   id: string;
@@ -632,7 +635,12 @@ export interface DeliveryChallanLine {
   lineClassification: 'Full Delivery' | 'Part Delivery';
 }
 
-export type PODStatus = 'Dispatched' | 'In Transit' | 'Delivered (POD Confirmed)' | 'Returned';
+export type PODStatus =
+  | 'Draft'
+  | 'Dispatched'
+  | 'In Transit'
+  | 'Delivered (POD Confirmed)'
+  | 'Returned';
 
 export interface DeliveryChallan {
   id: string;
@@ -791,13 +799,21 @@ export type PermissionAction =
   | 'Print'
   | 'Manage Settings';
 
+export type PageAccessLevel = 'none' | 'read' | 'write';
+
+export type UserPagePermissions = Partial<Record<ModuleKey, PageAccessLevel>>;
+
 export interface ErpUser {
   id: string;
   fullName: string;
+  username?: string;
   email: string;
   department: string;
   role: ErpRole;
   status: 'Active' | 'Inactive';
+  passwordHash?: string;
+  passwordUpdatedAt?: string;
+  pagePermissions?: UserPagePermissions;
 }
 
 export interface ApprovalLimitConfig {
@@ -855,13 +871,37 @@ export interface DocumentNumberConfig {
   financialYear: string;
 }
 
+export interface ErpThemeConfig {
+  presetId: string;
+  primaryColor: string;
+  primaryHoverColor: string;
+  primarySoftColor: string;
+  sidebarBgColor: string;
+  sidebarActiveColor: string;
+  sectionHeaderBg: string;
+  sectionBorderColor: string;
+  sectionStepBg: string;
+}
+
 export interface ErpSettings {
   companyName: string;
+  shortBrandName?: string;
+  appSubtitle?: string;
   companyAddress: string;
   dhamraiStoreAddress: string;
+  factoryCountry?: string;
+  officePhone?: string;
+  officeEmail?: string;
+  websiteUrl?: string;
+  authorizedSignatory?: string;
   binNo: string;
   tinNo: string;
   companyLogoDataUri?: string;
+  poTermsNote?: string;
+  piTermsNote?: string;
+  challanReceiptNote?: string;
+  challanDeclarationNote?: string;
+  theme?: ErpThemeConfig;
   defaultUsdToBdtRate: number;
   defaultVatRatePct: number;
   defaultTdsRatePct: number;
@@ -874,6 +914,7 @@ export interface ErpSettings {
   documentNumbers: DocumentNumberConfig;
   retailers: string[];
   customers: CustomerMaster[];
+  fieldCustomizations?: Record<string, { hidden?: boolean; readOnly?: boolean; mandatory?: boolean }>;
 }
 
 export interface ErpDatabaseState {
@@ -904,6 +945,43 @@ export interface ErpDatabaseState {
   settings: ErpSettings;
 }
 
+export type ApprovalRequestStatus = 'Pending' | 'Approved' | 'Rejected';
+
+export type ApprovalRequestType = 'PRICE_BOOK_CHANGE' | 'PI_REVISION' | 'PO_CHANGE';
+
+export interface ApprovalRequestDiffItem {
+  section: string;
+  field: string;
+  oldValue: string;
+  newValue: string;
+  highlight?: boolean;
+}
+
+export interface ErpApprovalRequest {
+  id: string;
+  requestType: ApprovalRequestType;
+  status: ApprovalRequestStatus;
+  documentId: string;
+  documentRef: string;
+  poNumber?: string;
+  piNumber?: string;
+  supplierName?: string;
+  customerName?: string;
+  retailer?: string;
+  title: string;
+  summary: string;
+  reason: string;
+  changes: ApprovalRequestDiffItem[];
+  requestedBy: string;
+  requestedByRole: ErpRole;
+  requestedAt: string;
+  reviewedBy?: string;
+  reviewedByRole?: ErpRole;
+  reviewedAt?: string;
+  decisionRemarks?: string;
+  targetModule: ModuleKey;
+}
+
 export type ModuleKey =
   | 'dashboard'
   | 'pi-traceability'
@@ -911,15 +989,21 @@ export type ModuleKey =
   | 'artwork'
   | 'pricebook'
   | 'customer-pi'
+  | 'order-analysis'
+  | 'pending-po-orders'
   | 'po-issue'
   | 'purchase-req'
   | 'supplier-po'
   | 'goods-inventory'
+  | 'stock-report'
   | 'grn-stock'
   | 'supplier-bills'
   | 'supplier-payments'
   | 'delivery-challan'
   | 'delivery-report'
+  | 'challan-status'
   | 'customer-invoices'
   | 'reports'
-  | 'admin-center';
+  | 'super-admin'
+  | 'admin-center'
+  | 'app-settings';

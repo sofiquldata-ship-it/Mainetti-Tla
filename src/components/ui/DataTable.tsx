@@ -25,6 +25,7 @@ interface DataTableProps<T> {
   defaultSortKey?: string;
   defaultSortDir?: 'asc' | 'desc';
   onRowClick?: (row: T) => void;
+  rowClassName?: (row: T) => string;
   compact?: boolean;
   onReorderColumns?: (fromKey: string, toKey: string) => void;
 }
@@ -43,6 +44,7 @@ export function DataTable<T>({
   defaultSortKey,
   defaultSortDir = 'desc',
   onRowClick,
+  rowClassName,
   compact = false,
   onReorderColumns,
 }: DataTableProps<T>) {
@@ -277,7 +279,7 @@ export function DataTable<T>({
                   onClick={onRowClick ? () => onRowClick(row) : undefined}
                   className={`transition-colors hover:bg-[#F9EBEE]/45 ${
                     onRowClick ? 'cursor-pointer' : ''
-                  }`}
+                  } ${rowClassName ? rowClassName(row) : ''}`}
                 >
                   {orderedColumns.map((col) => (
                     <td

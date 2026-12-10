@@ -5,6 +5,7 @@ import {
   calculateSupplierPriceTax,
   numberToEnglishWords,
 } from '../utils/calculations';
+import { DEFAULT_ERP_THEME } from '../utils/themeEngine';
 
 export const DEFAULT_PRODUCT_OPTIONS: ProductOptionMaster[] = [
   // Label / Product Types
@@ -59,6 +60,20 @@ export const DEFAULT_PRODUCT_OPTIONS: ProductOptionMaster[] = [
   { id: 'opt-mt-6', code: 'OPT-0045', category: 'Material / Substrate', name: 'Thermal Coated Paper', description: 'Adhesive thermal transfer sticker stock', status: 'Active', isDemo: true },
   { id: 'opt-mt-7', code: 'OPT-0046', category: 'Material / Substrate', name: 'LDPE / Recycled Poly', description: 'Clear or frosted recycled poly film', status: 'Active', isDemo: true },
   { id: 'opt-mt-8', code: 'OPT-0047', category: 'Material / Substrate', name: 'PET Heat Transfer Film', description: 'Cold/hot peel matte PET transfer film', status: 'Active', isDemo: true },
+  // Payment Terms
+  { id: 'opt-pt-1', code: 'OPT-0048', category: 'Payment Term', name: 'LC at 30 Days Sight from Delivery Date', description: 'Letter of credit at 30 days sight', status: 'Active', isDemo: true },
+  { id: 'opt-pt-2', code: 'OPT-0049', category: 'Payment Term', name: 'LC at 60 Days Sight from Delivery Date', description: 'Letter of credit at 60 days sight', status: 'Active', isDemo: true },
+  { id: 'opt-pt-3', code: 'OPT-0050', category: 'Payment Term', name: 'TT / Cheque within 15 Days of Delivery', description: 'Telegraphic transfer or cheque within 15 days', status: 'Active', isDemo: true },
+  { id: 'opt-pt-4', code: 'OPT-0051', category: 'Payment Term', name: 'Advance 100% TT before Dispatch', description: '100% advance TT payment before dispatch', status: 'Active', isDemo: true },
+  // Shipping Terms
+  { id: 'opt-st-1', code: 'OPT-0052', category: 'Shipping Term', name: 'CPT', description: 'Carriage Paid To', status: 'Active', isDemo: true },
+  { id: 'opt-st-2', code: 'OPT-0053', category: 'Shipping Term', name: 'FOB', description: 'Free On Board', status: 'Active', isDemo: true },
+  { id: 'opt-st-3', code: 'OPT-0054', category: 'Shipping Term', name: 'CIF', description: 'Cost, Insurance and Freight', status: 'Active', isDemo: true },
+  { id: 'opt-st-4', code: 'OPT-0055', category: 'Shipping Term', name: 'EXW', description: 'Ex Works', status: 'Active', isDemo: true },
+  // Shipping Modes
+  { id: 'opt-sm-1', code: 'OPT-0056', category: 'Shipping Mode', name: 'ROAD', description: 'Road transport / covered van', status: 'Active', isDemo: true },
+  { id: 'opt-sm-2', code: 'OPT-0057', category: 'Shipping Mode', name: 'AIR', description: 'Air freight cargo', status: 'Active', isDemo: true },
+  { id: 'opt-sm-3', code: 'OPT-0058', category: 'Shipping Mode', name: 'SEA', description: 'Sea freight cargo', status: 'Active', isDemo: true },
 ];
 
 function makeArtwork(
@@ -1803,10 +1818,18 @@ export function createSeedData(): ErpDatabaseState {
     importBatches: [],
     settings: {
       companyName: 'Mainetti TLA Solutions Bangladesh Pvt. Ltd.',
+      shortBrandName: 'Mainetti TLA',
+      appSubtitle: 'Ops ERP',
       companyAddress: 'House 32, Road 10, Sector 4, Uttara, Dhaka-1230, Bangladesh',
-      dhamraiStoreAddress: 'Vatarkhola, Naogaon Bazar, Dhamrai, Dhaka',
+      dhamraiStoreAddress: 'Vatarkhola, Naogaon Bazar, Dhamrai, Dhaka-1350',
+      factoryCountry: 'BANGLADESH',
+      officePhone: '+8802-8419621',
+      officeEmail: 'info@mainetti-bd.local',
+      websiteUrl: 'www.mainetti.com',
+      authorizedSignatory: 'Authorised Signatory',
       binNo: '004781902-0406',
       tinNo: '565566959909',
+      theme: { ...DEFAULT_ERP_THEME },
       defaultUsdToBdtRate: 120,
       defaultVatRatePct: 15,
       defaultTdsRatePct: 5,

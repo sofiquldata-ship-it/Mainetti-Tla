@@ -7,12 +7,14 @@ import {
   CustomerPI,
   CustomerReceipt,
   DeliveryChallan,
+  ErpApprovalRequest,
   ErpDatabaseState,
   ErpNotification,
   ErpRole,
   FoldType,
   GrnRecord,
   LabelType,
+  PIStatus,
   PermissionAction,
   PriceBookItem,
   PurchaseRequisition,
@@ -26,6 +28,27 @@ import {
   SupplierPO,
   SupplierPayment,
 } from '../types/erp';
+
+const APPROVED_PI_STATUSES: ReadonlySet<PIStatus> = new Set([
+  'Approved',
+  'Sent to Customer',
+  'Confirmed',
+  'Open',
+  'In Production',
+  'Partial Delivered',
+  'Completed',
+]);
+
+/**
+ * Returns true only after a Customer PI is approved/active.
+ * Draft, Submitted, Under Approval, Rejected, Cancelled, and On Hold PIs must not hit downstream views or KPIs.
+ */
+export function isCustomerPiApproved(
+  pi?: Pick<CustomerPI, 'status'> | null
+): boolean {
+  if (!pi) return false;
+  return APPROVED_PI_STATUSES.has(pi.status);
+}
 
 export function buildArtworkFormulas(params: {
   productCode: string;
@@ -519,8 +542,13 @@ export function buildStockLedger(params: {
     }
   }
 
+  const unapprovedPiNumbers = new Set<string>();
   const piLinePriceMap = new Map<string, number>();
   for (const pi of customerPIs) {
+    if (!isCustomerPiApproved(pi)) {
+      unapprovedPiNumbers.add(pi.piNumber);
+      continue;
+    }
     for (const line of pi.lines) {
       piLinePriceMap.set(`${pi.piNumber}__${line.productCodeErp || line.productCode}`, line.unitPriceUsd);
     }
@@ -529,6 +557,9 @@ export function buildStockLedger(params: {
   const rows: StockLedgerRow[] = [];
 
   for (const po of supplierPOs) {
+    if (po.piNumber && unapprovedPiNumbers.has(po.piNumber)) {
+      continue;
+    }
     for (const line of po.lines) {
       const skuKey = line.productCodeErp || line.productCode;
       const grnStats = grnByPoLine.get(`${po.id}__${line.id}`) || {
@@ -628,9 +659,39 @@ export function getPreviouslyDeliveredForPILine(
 export function buildErpNotifications(
   state: ErpDatabaseState,
   stockLedger: StockLedgerRow[],
-  todayIso = '2026-11-14'
+  todayIso = '2026-11-14',
+  approvalRequests: ErpApprovalRequest[] = [],
+  isSuperAdmin = false
 ): ErpNotification[] {
   const alerts: ErpNotification[] = [];
+
+  // 0. Super Admin Approvals (Pending queue + recent Approved/Rejected decisions for requesters)
+  const pendingReqs = approvalRequests.filter((r) => r.status === 'Pending');
+  for (const req of pendingReqs) {
+    alerts.push({
+      id: `al-req-pend-${req.id}`,
+      category: 'Procurement',
+      severity: 'warning',
+      title: `Approval Needed: ${req.title}`,
+      description: `Requested by ${req.requestedBy}: ${req.reason}`,
+      targetModule: isSuperAdmin ? 'super-admin' : req.targetModule,
+      refNo: req.poNumber || req.documentRef,
+    });
+  }
+  const decidedReqs = approvalRequests
+    .filter((r) => r.status === 'Approved' || r.status === 'Rejected')
+    .slice(0, 8);
+  for (const req of decidedReqs) {
+    alerts.push({
+      id: `al-req-dec-${req.id}`,
+      category: 'Procurement',
+      severity: req.status === 'Rejected' ? 'critical' : 'info',
+      title: `Super Admin ${req.status}: ${req.title}`,
+      description: `${req.decisionRemarks || req.summary} (Requested by ${req.requestedBy})`,
+      targetModule: req.targetModule,
+      refNo: req.poNumber || req.documentRef,
+    });
+  }
 
   // 1. Finance: Missing Mushak / Incomplete Docs / Aging
   for (const b of state.supplierBills) {
@@ -657,7 +718,7 @@ export function buildErpNotifications(
           category: 'Procurement',
           severity: 'critical',
           title: `Supplier Delivery Overdue: ${po.poNumber}`,
-          description: `${po.supplierName} due ${po.expectedDeliveryDate} (${po.status})`,
+          description: `${po.supplierName} due ${formatDate(po.expectedDeliveryDate)} (${po.status})`,
           targetModule: 'supplier-po',
           refNo: po.poNumber,
         });
@@ -667,7 +728,7 @@ export function buildErpNotifications(
           category: 'Procurement',
           severity: 'warning',
           title: `Open PO Awaiting GRN: ${po.poNumber}`,
-          description: `${po.supplierName} · ${formatNumber(po.totalQty)} Pcs due ${po.expectedDeliveryDate}`,
+          description: `${po.supplierName} · ${formatNumber(po.totalQty)} Pcs due ${formatDate(po.expectedDeliveryDate)}`,
           targetModule: 'grn-stock',
           refNo: po.poNumber,
         });
@@ -700,8 +761,10 @@ export function buildErpNotifications(
     }
   }
 
-  // 4. Delivery: Stock available ready for dispatch
+  // 4. Delivery: Stock available ready for dispatch (approved PIs only)
   for (const row of stockLedger) {
+    const linkedPi = state.customerPIs.find((p) => p.piNumber === row.piNumber);
+    if (linkedPi && !isCustomerPiApproved(linkedPi)) continue;
     if (row.currentStockQty > 0 && row.pendingBalanceQty > 0) {
       alerts.push({
         id: `al-del-${row.key}`,
@@ -740,7 +803,7 @@ export function buildErpNotifications(
         category: 'Finance',
         severity: 'critical',
         title: `Customer Invoice Overdue: ${inv.invoiceNumber}`,
-        description: `${inv.customerName} owes ${formatCurrencyUsd(balance)} (Due ${inv.dueDate})`,
+        description: `${inv.customerName} owes ${formatCurrencyUsd(balance)} (Due ${formatDate(inv.dueDate)})`,
         targetModule: 'customer-invoices',
         refNo: inv.invoiceNumber,
       });
@@ -809,6 +872,62 @@ export function formatCurrencyBdt(val: number | undefined | null, decimals = 2):
 export function formatNumber(val: number | undefined | null): string {
   const safeVal = Number.isFinite(Number(val)) ? Number(val) : 0;
   return safeVal.toLocaleString('en-US');
+}
+
+export function formatDate(value?: string | Date | null, fallback = '—'): string {
+  if (value === null || value === undefined) return fallback;
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) return fallback;
+    const dd = String(value.getDate()).padStart(2, '0');
+    const mm = String(value.getMonth() + 1).padStart(2, '0');
+    const yyyy = value.getFullYear();
+    return `${dd}-${mm}-${yyyy}`;
+  }
+  const raw = String(value).trim();
+  if (!raw || raw === '—' || raw === '-') return fallback;
+
+  const isoMatch = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (isoMatch) {
+    const [, y, m, d] = isoMatch;
+    return `${d.padStart(2, '0')}-${m.padStart(2, '0')}-${y}`;
+  }
+
+  const dmyMatch = raw.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  if (dmyMatch) {
+    const [, d, m, y] = dmyMatch;
+    return `${d.padStart(2, '0')}-${m.padStart(2, '0')}-${y}`;
+  }
+
+  const parsed = new Date(raw);
+  if (!Number.isNaN(parsed.getTime())) {
+    const dd = String(parsed.getDate()).padStart(2, '0');
+    const mm = String(parsed.getMonth() + 1).padStart(2, '0');
+    const yyyy = parsed.getFullYear();
+    return `${dd}-${mm}-${yyyy}`;
+  }
+
+  return raw;
+}
+
+export function formatDateTime(value?: string | Date | null, fallback = '—'): string {
+  if (value === null || value === undefined) return fallback;
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) return fallback;
+    const datePart = formatDate(value, fallback);
+    const hh = String(value.getHours()).padStart(2, '0');
+    const mi = String(value.getMinutes()).padStart(2, '0');
+    return `${datePart} ${hh}:${mi}`;
+  }
+  const raw = String(value).trim();
+  if (!raw || raw === '—' || raw === '-') return fallback;
+
+  const isoDateTime = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})[T\s](\d{1,2}):(\d{2})/);
+  if (isoDateTime) {
+    const [, y, m, d, hh, mi] = isoDateTime;
+    return `${d.padStart(2, '0')}-${m.padStart(2, '0')}-${y} ${hh.padStart(2, '0')}:${mi}`;
+  }
+
+  return formatDate(raw, fallback);
 }
 
 export function findArtworkDefaults(

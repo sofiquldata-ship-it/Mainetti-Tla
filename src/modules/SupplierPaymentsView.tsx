@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { DateInput } from '../components/ui/DateInput';
 import { CreditCard, Printer, RotateCcw } from 'lucide-react';
 import { ArrangeableBlockGrid, ArrangeableFieldGrid } from '../components/ui/ArrangeableGrid';
 import { DataColumn, DataTable } from '../components/ui/DataTable';
@@ -9,6 +10,7 @@ import { useErp } from '../context/ErpContext';
 import { SupplierPayment } from '../types/erp';
 import {
   formatCurrencyBdt,
+  formatDate,
   getNextPaymentVoucherNumber,
 } from '../utils/calculations';
 import { PrintPaymentVoucherModal } from './PrintPaymentVoucherModal';
@@ -157,7 +159,7 @@ export const SupplierPaymentsView: React.FC = () => {
       render: (r) => (
         <div>
           <p className="font-mono-tabular font-bold text-[#9E1B32]">{r.voucherNumber}</p>
-          <p className="text-[11px] text-[#64748B]">{r.paymentDate}</p>
+          <p className="text-[11px] text-[#64748B]">{formatDate(r.paymentDate)}</p>
         </div>
       ),
     },
@@ -372,10 +374,9 @@ export const SupplierPaymentsView: React.FC = () => {
                         label: 'Payment Date',
                         labelClassName: labelCls,
                         render: () => (
-                          <input
-                            type="date"
+                          <DateInput
                             value={paymentDate}
-                            onChange={(e) => setPaymentDate(e.target.value)}
+                            onChange={setPaymentDate}
                             className={inputCls}
                           />
                         ),

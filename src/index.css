@@ -4,6 +4,18 @@
   :root {
     --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    --erp-primary: #9E1B32;
+    --erp-primary-hover: #7D1527;
+    --erp-primary-soft: #F9EBEE;
+    --erp-primary-contrast: #FFFFFF;
+    --erp-sidebar-bg: #9E1B32;
+    --erp-sidebar-border: #7D1527;
+    --erp-sidebar-active: #B32841;
+    --erp-sidebar-text: #FFFFFF;
+    --erp-sidebar-active-text: #FFFFFF;
+    --erp-section-bg: #F3FAF6;
+    --erp-section-border: #D1FAE5;
+    --erp-section-step: #10B981;
   }
 
   html {
@@ -51,6 +63,35 @@
 .font-mono-tabular {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+}
+
+/* Dynamic White-Label Theme Overrides (powered by App Settings) */
+.bg-\[\#9E1B32\] {
+  background-color: var(--erp-primary) !important;
+}
+.bg-\[\#9E1B32\].text-white {
+  color: var(--erp-primary-contrast) !important;
+}
+.hover\:bg-\[\#7D1527\]:hover {
+  background-color: var(--erp-primary-hover) !important;
+}
+.text-\[\#9E1B32\] {
+  color: var(--erp-primary) !important;
+}
+.border-\[\#9E1B32\] {
+  border-color: var(--erp-primary) !important;
+}
+.bg-\[\#F9EBEE\] {
+  background-color: var(--erp-primary-soft) !important;
+}
+.hover\:bg-\[\#FFF1F2\]:hover {
+  background-color: var(--erp-primary-soft) !important;
+}
+.focus\:border-\[\#9E1B32\]:focus {
+  border-color: var(--erp-primary) !important;
+}
+.focus\:ring-\[\#9E1B32\]:focus {
+  --tw-ring-color: var(--erp-primary) !important;
 }
 
 /* Smooth horizontal touch scrolling for dense ERP tables without triggering browser back-swipe */

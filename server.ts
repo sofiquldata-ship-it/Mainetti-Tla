@@ -2,9 +2,8 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { createServer as createViteServer } from 'vite';
-import { checkSqlHealth, closeSqlPool } from './server/db/sqlServer';
-import { erpRouter } from './server/routes/erpRoutes';
+import { checkSqlHealth, closeSqlPool } from './server/db/sqlServer.ts';
+import { erpRouter } from './server/routes/erpRoutes.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -27,6 +26,7 @@ async function startServer() {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   } else {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -37,9 +37,15 @@ async function startServer() {
   const server = app.listen(port, '0.0.0.0', async () => {
     const health = await checkSqlHealth();
     console.log(`[Mainetti ERP Server] Running at http://localhost:${port}`);
-    console.log(
-      `[Mainetti ERP DB] Mode: ${health.storageMode} (${health.server}/${health.database}) — ${health.message}`
-    );
+    if (health.connected) {
+      console.log(
+        `[Mainetti ERP DB] Microsoft SQL Server Express CONNECTED (${health.server}/${health.database}) — ${health.tableCount} tables ready.`
+      );
+    } else {
+      console.warn(
+        `[Mainetti ERP DB] Microsoft SQL Server Express UNAVAILABLE (${health.server}/${health.database}) [${health.errorCode || 'ERROR'}] — ${health.message}`
+      );
+    }
   });
 
   const gracefulShutdown = async () => {

@@ -7,6 +7,7 @@ import {
   StockLedgerRow,
   SupplierBill,
 } from '../types/erp';
+import { formatDate } from './calculations';
 
 export function exportArtworksToExcel(artworks: ArtworkItem[]) {
   const rows = artworks.map((a) => ({
@@ -83,8 +84,8 @@ export function exportPriceBookToExcel(priceBook: PriceBookItem[]) {
     'Net Buying Price (BDT)': Number(p.netBuyingPriceBdt.toFixed(4)),
     'Net PO Unit Price (USD)': Number(p.netPoUnitPriceUsd.toFixed(6)),
     'Selling Price (USD)': Number(p.sellingPriceUsd.toFixed(4)),
-    'Effective From': p.effectiveFrom || '',
-    'Effective To': p.effectiveTo || '',
+    'Effective From': formatDate(p.effectiveFrom, ''),
+    'Effective To': formatDate(p.effectiveTo, ''),
   }));
 
   const ws = XLSX.utils.json_to_sheet(rows);
@@ -97,7 +98,7 @@ export function exportStockLedgerToExcel(stockRows: StockLedgerRow[], grnRecords
   const rows = stockRows.map((s) => ({
     'PI Number': s.piNumber,
     'PO Number': s.poNumber,
-    'Received Date': s.lastReceiveDate || 'Not Received',
+    'Received Date': formatDate(s.lastReceiveDate, 'Not Received'),
     'Last Challan No': s.lastChallanNo || '',
     Retailer: s.retailer,
     Supplier: s.supplierName,
@@ -130,7 +131,7 @@ export function exportStockLedgerToExcel(stockRows: StockLedgerRow[], grnRecords
       for (const l of g.lines) {
         grnRows.push({
           'GRN Number': g.grnNumber,
-          'Received Date': g.receiveDate,
+          'Received Date': formatDate(g.receiveDate, ''),
           'Supplier Challan No': g.supplierChallanNo,
           'PO Number': g.poNumber,
           Supplier: g.supplierName,
@@ -191,7 +192,7 @@ export function exportDailyDeliveryMisReport(params: {
   const dailySummaryRows = Array.from(byDateMap.entries())
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([date, list]) => ({
-      Date: date,
+      Date: formatDate(date, date),
       'Total Buyers': new Set(list.map((c) => c.retailer)).size,
       'Total PIs': new Set(list.map((c) => c.piNumber)).size,
       'Total Customers': new Set(list.map((c) => c.customerName)).size,
@@ -204,7 +205,7 @@ export function exportDailyDeliveryMisReport(params: {
     }));
 
   dailySummaryRows.push({
-    Date: `TOTAL (${fromDate || 'All'} to ${toDate || 'All'})`,
+    Date: `TOTAL (${fromDate ? formatDate(fromDate) : 'All'} to ${toDate ? formatDate(toDate) : 'All'})`,
     'Total Buyers': uniqueBuyers,
     'Total PIs': uniquePIs,
     'Total Customers': uniqueCustomers,
@@ -232,7 +233,7 @@ export function exportDailyDeliveryMisReport(params: {
         'Packet Qty': l.packetQty || 0,
         'Value USD': Number(l.lineValueUsd.toFixed(2)),
         Vehicle: c.vehicleNo,
-        'Delivery Date': c.deliveryDate,
+        'Delivery Date': formatDate(c.deliveryDate, ''),
         Classification: l.lineClassification,
       });
     }
@@ -295,8 +296,8 @@ export function exportBillsToExcel(bills: SupplierBill[]) {
     'Bill Ref No': b.billRefNo,
     'PO Number': b.poNumber,
     Supplier: b.supplierName,
-    'GRN Date': b.grnDate,
-    'Bill Date': b.billDate,
+    'GRN Date': formatDate(b.grnDate, ''),
+    'Bill Date': formatDate(b.billDate, ''),
     'Billed Qty': b.billedQty,
     'GRN Accepted Qty': b.grnAcceptedQty,
     'PO Unit Price (USD)': Number(b.poUnitPriceUsd.toFixed(5)),

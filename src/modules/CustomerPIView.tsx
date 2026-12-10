@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { DateInput } from '../components/ui/DateInput';
 import {
   ArrowLeft,
   ArrowRight,
@@ -8,19 +9,40 @@ import {
   ChevronDown,
   ClipboardPaste,
   CopyPlus,
+  Download,
   Edit3,
+  Eye,
+  EyeOff,
   GripVertical,
   History,
+  Lock,
+  Mail,
   Move,
   Plus,
   Printer,
   RotateCcw,
   Save,
   Search,
+  ShieldAlert,
+  ShieldCheck,
   Trash2,
+  Unlock,
   X,
 } from 'lucide-react';
+import { ModuleApprovalStatusStrip } from '../components/approval/ModuleApprovalStatusStrip';
+import {
+  PIHistoryModal,
+  PIRevisionDecisionModal,
+  PIRevisionRequestModal,
+} from '../components/pi/PIHistoryAndApprovalModals';
 import { PILineExcelPasteModal } from '../components/pi/PILineExcelPasteModal';
+import { PIShortMailModal } from '../components/pi/PIShortMailModal';
+import {
+  PI_SHORT_MAIL_EVENT,
+  PiShortMailLogEntry,
+  loadPiShortMailConfig,
+  loadPiShortMailLogs,
+} from '../utils/piShortMail';
 import { DataColumn, DataTable } from '../components/ui/DataTable';
 import { ExpandableClampText } from '../components/ui/ExpandableClampText';
 import { MintSection } from '../components/ui/MintSection';
@@ -34,6 +56,18 @@ import {
   parseClipboardTsvGrid,
 } from '../utils/piLinePaste';
 import {
+  PiLifecycleLockInfo,
+  buildUnifiedPiHistory,
+  computePiChangeDiff,
+  evaluatePiLifecycleLock,
+} from '../utils/piAuditGuard';
+import {
+  getFieldRule,
+  isAdminRole,
+  stripTrailingAsterisk,
+  validateMandatoryDomFields,
+} from '../utils/fieldConfig';
+import {
   ApprovalHistoryEntry,
   ArtworkItem,
   CurrencyCode,
@@ -41,10 +75,14 @@ import {
   CustomerPI,
   CustomerPILine,
   PIStatus,
+  ProductOptionCategory,
+  ProductOptionMaster,
 } from '../types/erp';
 import {
   buildArtworkFormulas,
   formatCurrencyUsd,
+  formatDate,
+  formatDateTime,
   formatNumber,
   getNextCustomerCode,
   getNextPINumber,
@@ -52,6 +90,7 @@ import {
   numberToEnglishWords,
   resolveProductSizeLabel,
 } from '../utils/calculations';
+import { generateCustomerPiPdf } from '../utils/generatePiPdf';
 import { PrintPIModal } from './PrintPIModal';
 
 const getTodayLocalIsoDate = () => {
@@ -373,9 +412,12 @@ export const CustomerPIView: React.FC = () => {
     deleteCustomerPI,
     upsertCustomerMaster,
     deleteCustomerMaster,
+    upsertProductOption,
+    updateSettings,
     notify,
   } = useErp();
 
+  const piFormRef = useRef<HTMLFormElement>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [piNumber, setPiNumber] = useState(() => getNextPINumber(state.customerPIs));
   const [piDate, setPiDate] = useState(() => getTodayLocalIsoDate());
@@ -455,10 +497,88 @@ export const CustomerPIView: React.FC = () => {
   const sizeMarkInputsRef = useRef<Record<string, HTMLInputElement | null>>({});
 
   const [printingPI, setPrintingPI] = useState<CustomerPI | null>(null);
-  const [historyPI, setHistoryPI] = useState<CustomerPI | null>(null);
+  const [shortMailState, setShortMailState] = useState<{
+    pi: CustomerPI;
+    justCreated: boolean;
+  } | null>(null);
+  const [piMailLogs, setPiMailLogs] = useState<Record<string, PiShortMailLogEntry>>(() =>
+    loadPiShortMailLogs()
+  );
+  const [historyPiId, setHistoryPiId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const syncLogs = () => setPiMailLogs(loadPiShortMailLogs());
+    window.addEventListener(PI_SHORT_MAIL_EVENT, syncLogs);
+    return () => window.removeEventListener(PI_SHORT_MAIL_EVENT, syncLogs);
+  }, []);
+  const [revRequestPiId, setRevRequestPiId] = useState<string | null>(null);
+  const [revDecisionState, setRevDecisionState] = useState<{
+    piId: string;
+    mode: 'approve' | 'reject';
+  } | null>(null);
+  const [editChangeReason, setEditChangeReason] = useState('');
   const [excelPasteModalOpen, setExcelPasteModalOpen] = useState(false);
   const [bulkRowCount, setBulkRowCount] = useState('10');
   const [confirmClearLines, setConfirmClearLines] = useState(false);
+
+  const piLockMap = useMemo(() => {
+    const map = new Map<string, PiLifecycleLockInfo>();
+    for (const pi of state.customerPIs) {
+      map.set(
+        pi.id,
+        evaluatePiLifecycleLock({
+          pi,
+          supplierPOs: state.supplierPOs,
+          grnStock: state.grnStock,
+          stockMovements: state.stockMovements,
+          deliveryChallans: state.deliveryChallans,
+        })
+      );
+    }
+    return map;
+  }, [
+    state.customerPIs,
+    state.supplierPOs,
+    state.grnStock,
+    state.stockMovements,
+    state.deliveryChallans,
+  ]);
+
+  const pendingRevisionPIs = useMemo(
+    () =>
+      state.customerPIs.filter(
+        (pi) => piLockMap.get(pi.id)?.level === 'PO_REVISION_PENDING'
+      ),
+    [state.customerPIs, piLockMap]
+  );
+
+  const editingPiRecord = useMemo(
+    () => (editingId ? state.customerPIs.find((p) => p.id === editingId) || null : null),
+    [editingId, state.customerPIs]
+  );
+
+  const editingLockInfo = useMemo(
+    () => (editingPiRecord ? piLockMap.get(editingPiRecord.id) || null : null),
+    [editingPiRecord, piLockMap]
+  );
+
+  const historyPI = useMemo(
+    () => (historyPiId ? state.customerPIs.find((p) => p.id === historyPiId) || null : null),
+    [historyPiId, state.customerPIs]
+  );
+
+  const revRequestPI = useMemo(
+    () => (revRequestPiId ? state.customerPIs.find((p) => p.id === revRequestPiId) || null : null),
+    [revRequestPiId, state.customerPIs]
+  );
+
+  const revDecisionPI = useMemo(
+    () =>
+      revDecisionState
+        ? state.customerPIs.find((p) => p.id === revDecisionState.piId) || null
+        : null,
+    [revDecisionState, state.customerPIs]
+  );
 
   const [customerModalOpen, setCustomerModalOpen] = useState(false);
   const [customerModalTarget, setCustomerModalTarget] = useState<'invoice' | 'delivery'>('invoice');
@@ -468,7 +588,100 @@ export const CustomerPIView: React.FC = () => {
     EMPTY_CUSTOMER_FORM
   );
 
-  const { arrangeMode, setArrangeMode, registerModuleReset } = useArrangeUiContext();
+  const [newOptionModalCategory, setNewOptionModalCategory] = useState<ProductOptionCategory | null>(null);
+  const [newOptionNameInput, setNewOptionNameInput] = useState('');
+
+  const handleOpenNewOptionModal = (cat: ProductOptionCategory) => {
+    if (!can('Create')) {
+      notify('Current user role lacks permission to create product options.', 'error');
+      return;
+    }
+    setNewOptionModalCategory(cat);
+    setNewOptionNameInput('');
+  };
+
+  const handleSaveNewOptionModal = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newOptionModalCategory) return;
+    const trimmed = newOptionNameInput.trim();
+    if (!trimmed) {
+      notify('Option name is required.', 'error');
+      return;
+    }
+    const exists = state.productOptions.some(
+      (o) => o.category === newOptionModalCategory && o.name.toLowerCase() === trimmed.toLowerCase()
+    );
+    if (exists) {
+      notify(`"${trimmed}" already exists in ${newOptionModalCategory}.`, 'error');
+      return;
+    }
+
+    const newId = `opt-${Date.now()}`;
+    const newCode = `OPT-${Math.floor(1000 + Math.random() * 9000)}`;
+    const payload: ProductOptionMaster = {
+      id: newId,
+      code: newCode,
+      category: newOptionModalCategory,
+      name: trimmed,
+      status: 'Active',
+      description: '',
+    };
+
+    upsertProductOption(payload);
+
+    if (newOptionModalCategory === 'Payment Term') {
+      setPaymentTerms(trimmed);
+    } else if (newOptionModalCategory === 'Shipping Term') {
+      setShippingTerm(trimmed);
+    } else if (newOptionModalCategory === 'Shipping Mode') {
+      setShippingMode(trimmed);
+    }
+
+    notify(`Created and selected new ${newOptionModalCategory}: ${trimmed}.`, 'success');
+    setNewOptionModalCategory(null);
+    setNewOptionNameInput('');
+  };
+
+  const { arrangeMode, setArrangeMode, fieldRulesMode, registerModuleReset } = useArrangeUiContext();
+  const isAdminUser = isAdminRole(currentUser);
+  const isFieldRulesActive = isAdminUser && fieldRulesMode;
+
+  const updatePiHeaderFieldRule = (
+    fieldKey: string,
+    cleanLabel: string,
+    patch: { hidden?: boolean; readOnly?: boolean; mandatory?: boolean }
+  ) => {
+    const existing = state.settings.fieldCustomizations?.[fieldKey] || {};
+    updateSettings({
+      ...state.settings,
+      fieldCustomizations: {
+        ...(state.settings.fieldCustomizations || {}),
+        [fieldKey]: { ...existing, ...patch },
+      },
+    });
+    if (typeof patch.hidden === 'boolean') {
+      notify(
+        patch.hidden
+          ? `Field "${cleanLabel}" is now hidden.`
+          : `Field "${cleanLabel}" is now visible.`,
+        'info'
+      );
+    } else if (typeof patch.readOnly === 'boolean') {
+      notify(
+        patch.readOnly
+          ? `Field "${cleanLabel}" locked (View Only).`
+          : `Field "${cleanLabel}" set to Full Access (Editable).`,
+        'info'
+      );
+    } else if (typeof patch.mandatory === 'boolean') {
+      notify(
+        patch.mandatory
+          ? `Field "${cleanLabel}" marked Mandatory (*).`
+          : `Field "${cleanLabel}" set to Optional.`,
+        'info'
+      );
+    }
+  };
   const [headerFieldOrder, setHeaderFieldOrder] = useState<HeaderFieldKey[]>(() => {
     try {
       const raw = localStorage.getItem(PI_LAYOUT_STORAGE_KEY);
@@ -938,6 +1151,7 @@ export const CustomerPIView: React.FC = () => {
     setShowCosts(false);
     setStatus('Draft');
     setRemarks('');
+    setEditChangeReason('');
     setLines([]);
     setLastSelectedArtworkId('');
     setArtworkSearch('');
@@ -1102,7 +1316,18 @@ export const CustomerPIView: React.FC = () => {
       notify('Current user role lacks Approve permission for Proforma Invoices.', 'error');
       return;
     }
-    if (!piNumber.trim() || !customerName || !retailer) {
+    const missingFieldLabel = validateMandatoryDomFields(piFormRef.current);
+    if (missingFieldLabel) {
+      notify(`"${missingFieldLabel}" is mandatory (*). Please enter a value before saving.`, 'error');
+      return;
+    }
+    const piNumberRule = getFieldRule(state.settings, 'customer-pi:header:piNumber', true);
+    const invoiceToRule = getFieldRule(state.settings, 'customer-pi:header:invoiceTo', true);
+    if (
+      (piNumberRule.mandatory && !piNumberRule.hidden && !piNumber.trim()) ||
+      (invoiceToRule.mandatory && !invoiceToRule.hidden && !customerName) ||
+      !retailer
+    ) {
       notify('PI Number, Invoice To, and Retailer / Buyer are required.', 'error');
       return;
     }
@@ -1121,59 +1346,26 @@ export const CustomerPIView: React.FC = () => {
     }
 
     const effectivePiDate = piDate || getTodayLocalIsoDate();
+    const nowIso = new Date().toISOString();
     const existing = editingId ? state.customerPIs.find((p) => p.id === editingId) : undefined;
-    const isRevisionChange =
-      existing &&
-      (existing.status === 'Approved' ||
-        existing.status === 'Confirmed' ||
-        existing.status === 'In Production') &&
-      Math.abs(existing.grandTotalAmountUsd - totals.grandTotalAmountUsd) > 0.01;
+    const existingLock = existing ? piLockMap.get(existing.id) : undefined;
 
-    const nextRevisions = isRevisionChange
-      ? [
-          ...(existing.revisions || []),
-          {
-            revisionNo: (existing.revisionNo || 1) + 1,
-            date: effectivePiDate,
-            changedBy: currentUser.fullName,
-            summary: `Revised value from $${existing.grandTotalAmountUsd.toFixed(2)} to $${totals.grandTotalAmountUsd.toFixed(2)}`,
-            previousAmountUsd: existing.grandTotalAmountUsd,
-          },
-        ]
-      : existing?.revisions || [];
+    // Enforce lifecycle guardrails before building payload
+    if (existing && existingLock) {
+      if (existingLock.hardLocked) {
+        notify(existingLock.reasonText, 'error');
+        return;
+      }
+      if (existingLock.hasActivePO && existingLock.level !== 'PO_REVISION_APPROVED') {
+        notify(existingLock.reasonText, 'error');
+        if (existingLock.canRequestRevision) {
+          setRevRequestPiId(existing.id);
+        }
+        return;
+      }
+    }
 
     const resolvedStatus: PIStatus = targetStatus ?? (existing ? status : 'Draft');
-
-    const initialHistory: ApprovalHistoryEntry[] = existing?.approvalHistory
-      ? targetStatus && targetStatus !== existing.status
-        ? [
-            {
-              id: `ah-pi-${Date.now()}`,
-              date: effectivePiDate,
-              userName: currentUser.fullName,
-              userRole: currentUser.role,
-              previousStatus: existing.status,
-              newStatus: resolvedStatus,
-              remarks:
-                resolvedStatus === 'Approved'
-                  ? 'PI approved directly on save'
-                  : `PI saved as ${resolvedStatus}`,
-            },
-            ...existing.approvalHistory,
-          ]
-        : existing.approvalHistory
-      : [
-          {
-            id: `ah-pi-${Date.now()}`,
-            date: effectivePiDate,
-            userName: currentUser.fullName,
-            userRole: currentUser.role,
-            previousStatus: 'New',
-            newStatus: resolvedStatus,
-            remarks: `PI created as ${resolvedStatus} with ${lines.length} line snapshot(s)`,
-          },
-        ];
-
     const derivedLineOrderRefs = Array.from(
       new Set(lines.map((l) => (l.customerOrderRef || '').trim()).filter(Boolean))
     ).join(', ');
@@ -1188,7 +1380,7 @@ export const CustomerPIView: React.FC = () => {
         selectedCustomer?.billingAddress ||
         '';
 
-    const pi: CustomerPI = {
+    const candidatePi: CustomerPI = {
       id: editingId || `pi-${Date.now()}`,
       piNumber: piNumber.trim(),
       piDate: effectivePiDate,
@@ -1211,9 +1403,9 @@ export const CustomerPIView: React.FC = () => {
       transportCost: transportCost === '' ? undefined : Number(transportCost),
       freightCost: freightCost === '' ? undefined : Number(freightCost),
       status: resolvedStatus,
-      revisionNo: isRevisionChange ? (existing?.revisionNo || 1) + 1 : existing?.revisionNo || 1,
-      revisions: nextRevisions,
-      approvalHistory: initialHistory,
+      revisionNo: existing?.revisionNo || 1,
+      revisions: existing?.revisions || [],
+      approvalHistory: existing?.approvalHistory || [],
       approvedBy:
         resolvedStatus === 'Approved' ? currentUser.fullName : existing?.approvedBy,
       approvedAt:
@@ -1225,19 +1417,128 @@ export const CustomerPIView: React.FC = () => {
       totalNetWeightKgs: totals.totalNetWeightKgs,
       amountInWords: totals.amountInWords,
       remarks: remarks.trim(),
-      createdAt: existing?.createdAt || new Date().toISOString(),
+      createdAt: existing?.createdAt || nowIso,
     };
 
-    upsertCustomerPI(pi);
+    const isPoApprovedRevision = existingLock?.level === 'PO_REVISION_APPROVED';
+    let nextRevisionNo = existing?.revisionNo || 1;
+    let nextRevisions = [...(existing?.revisions || [])];
+    let nextApprovalHistory: ApprovalHistoryEntry[] = [...(existing?.approvalHistory || [])];
+    let auditAction = existing ? 'EDIT_PI' : 'CREATE_PI';
+    let auditDetails = `${candidatePi.customerName} · ${formatCurrencyUsd(
+      candidatePi.grandTotalAmountUsd
+    )} · ${lines.length} line(s) (${resolvedStatus})`;
+
+    if (existing) {
+      const diff = computePiChangeDiff(existing, candidatePi);
+      if (!diff.hasChanges && !isPoApprovedRevision) {
+        notify('No changes detected on this Proforma Invoice.', 'info');
+        return;
+      }
+
+      const shouldBumpRevision =
+        isPoApprovedRevision ||
+        (diff.hasCommercialChanges && existing.status !== 'Draft');
+
+      nextRevisionNo = shouldBumpRevision
+        ? (existing.revisionNo || 1) + 1
+        : existing.revisionNo || 1;
+
+      const reasonNote = editChangeReason.trim();
+      const approverTag = isPoApprovedRevision
+        ? `Approved by ${existingLock?.revisionGate.approvedBy || 'Approver'}`
+        : '';
+      const prefixParts = [
+        `Rev ${nextRevisionNo}`,
+        approverTag,
+        reasonNote ? `Note: ${reasonNote}` : '',
+      ].filter(Boolean);
+      const compactMsg = `${prefixParts.join(' · ')} | ${diff.compactSummary}`.slice(0, 495);
+
+      if (shouldBumpRevision || diff.hasCommercialChanges) {
+        nextRevisions = [
+          ...nextRevisions,
+          {
+            revisionNo: nextRevisionNo,
+            date: nowIso,
+            changedBy: currentUser.fullName,
+            summary: compactMsg,
+            previousAmountUsd: existing.grandTotalAmountUsd,
+          },
+        ];
+      }
+
+      const historyStatusLabel = isPoApprovedRevision
+        ? 'Revision Saved'
+        : targetStatus && targetStatus !== existing.status
+        ? resolvedStatus
+        : 'Edited';
+      const historyTag = isPoApprovedRevision ? '[REV_SAVED]' : '[PI_EDIT]';
+
+      nextApprovalHistory = [
+        {
+          id: `ah-pi-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          date: nowIso,
+          userName: currentUser.fullName,
+          userRole: currentUser.role,
+          previousStatus: existing.status,
+          newStatus: historyStatusLabel,
+          remarks: `${historyTag} ${compactMsg}`.slice(0, 495),
+        },
+        ...nextApprovalHistory,
+      ];
+
+      auditAction = isPoApprovedRevision
+        ? 'REVISE_PI_APPROVED'
+        : shouldBumpRevision
+        ? 'REVISE_PI'
+        : 'EDIT_PI';
+      auditDetails = `${prefixParts.join(' · ')} || ${diff.fullDetails}`;
+    } else {
+      nextApprovalHistory = [
+        {
+          id: `ah-pi-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          date: nowIso,
+          userName: currentUser.fullName,
+          userRole: currentUser.role,
+          previousStatus: 'New',
+          newStatus: resolvedStatus,
+          remarks: `PI created as ${resolvedStatus} with ${lines.length} line(s) · Total ${formatNumber(
+            totals.grandTotalQty
+          )} Pcs / ${formatCurrencyUsd(totals.grandTotalAmountUsd)}`,
+        },
+      ];
+    }
+
+    const pi: CustomerPI = {
+      ...candidatePi,
+      revisionNo: nextRevisionNo,
+      revisions: nextRevisions,
+      approvalHistory: nextApprovalHistory,
+    };
+
+    const result = upsertCustomerPI(pi, { action: auditAction, details: auditDetails });
+    if (!result.ok) {
+      return;
+    }
+
+    const wasNewPi = !editingId;
     notify(
       editingId
-        ? `Updated PI ${pi.piNumber} (${pi.status})${isRevisionChange ? ` · Rev ${pi.revisionNo}` : ''}`
-        : `Saved PI ${pi.piNumber} as ${pi.status}`
+        ? isPoApprovedRevision
+          ? `Saved Approved Revision (Rev ${pi.revisionNo}) for ${pi.piNumber}. PI is now re-locked.`
+          : `Updated PI ${pi.piNumber} (${pi.status}) · Rev ${pi.revisionNo} logged in History.`
+        : `Saved PI ${pi.piNumber} as ${pi.status}`,
+      'success'
     );
     resetForm([pi, ...state.customerPIs]);
+
+    if (wasNewPi && loadPiShortMailConfig().autoOpenAfterSave) {
+      setShortMailState({ pi, justCreated: true });
+    }
   };
 
-  const handleEditPI = (pi: CustomerPI) => {
+  const loadPiIntoEditor = (pi: CustomerPI, initialReason = '') => {
     setEditingId(pi.id);
     setPiNumber(pi.piNumber);
     setPiDate(pi.piDate);
@@ -1251,7 +1552,10 @@ export const CustomerPIView: React.FC = () => {
               c.billingAddress === pi.customerDeliveryAddress)
         );
     setDeliveryToName(
-      pi.deliveryToName || matchedDeliveryCustomer?.name || pi.customerDeliveryAddress || pi.customerName
+      pi.deliveryToName ||
+        matchedDeliveryCustomer?.name ||
+        pi.customerDeliveryAddress ||
+        pi.customerName
     );
     setRetailer(pi.retailer);
     setCustomerOrderRef(pi.customerOrderRef);
@@ -1272,8 +1576,129 @@ export const CustomerPIView: React.FC = () => {
     }
     setStatus(pi.status);
     setRemarks(pi.remarks || '');
+    setEditChangeReason(initialReason);
     setLines(pi.lines);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleEditPI = (pi: CustomerPI) => {
+    const lock = piLockMap.get(pi.id);
+    if (lock?.hardLocked) {
+      notify(lock.reasonText, 'error');
+      return;
+    }
+    if (lock?.hasActivePO && lock.level !== 'PO_REVISION_APPROVED') {
+      if (lock.level === 'PO_REVISION_PENDING') {
+        if (currentUser.role === 'Super Admin') {
+          setRevDecisionState({ piId: pi.id, mode: 'approve' });
+        } else {
+          notify(
+            `Revision approval for ${pi.piNumber} is pending (requested by ${
+              lock.revisionGate.requestedBy || 'User'
+            }). Only Super Admin can approve before editing.`,
+            'warning'
+          );
+        }
+      } else {
+        setRevRequestPiId(pi.id);
+      }
+      return;
+    }
+
+    loadPiIntoEditor(pi, lock?.revisionGate.requestReason || '');
+  };
+
+  const handleSubmitRevisionRequest = (pi: CustomerPI, reason: string) => {
+    const lock = piLockMap.get(pi.id);
+    if (lock?.hardLocked) {
+      notify(lock.reasonText, 'error');
+      setRevRequestPiId(null);
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const entry: ApprovalHistoryEntry = {
+      id: `ah-pi-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      date: nowIso,
+      userName: currentUser.fullName,
+      userRole: currentUser.role,
+      previousStatus: pi.status,
+      newStatus: 'Revision Requested',
+      remarks: `[REV_REQ] ${reason}`.slice(0, 495),
+    };
+
+    const res = upsertCustomerPI(
+      {
+        ...pi,
+        approvalHistory: [entry, ...(pi.approvalHistory || [])],
+      },
+      {
+        action: 'PI_REVISION_REQUESTED',
+        details: `Revision Approval requested for PO-linked PI ${pi.piNumber}: ${reason}`,
+      }
+    );
+
+    setRevRequestPiId(null);
+    if (res.ok) {
+      notify(
+        `Revision approval request submitted for ${pi.piNumber}. Only Super Admin can approve before changes can be saved.`,
+        'info'
+      );
+    }
+  };
+
+  const handleConfirmRevisionDecision = (
+    pi: CustomerPI,
+    mode: 'approve' | 'reject',
+    decisionRemarks: string
+  ) => {
+    if (currentUser.role !== 'Super Admin') {
+      notify('Only Super Admin can approve or reject PI revision requests.', 'error');
+      return;
+    }
+    const lock = piLockMap.get(pi.id);
+    if (lock?.hardLocked) {
+      notify(lock.reasonText, 'error');
+      setRevDecisionState(null);
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const isApprove = mode === 'approve';
+    const entry: ApprovalHistoryEntry = {
+      id: `ah-pi-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      date: nowIso,
+      userName: currentUser.fullName,
+      userRole: currentUser.role,
+      previousStatus: 'Revision Requested',
+      newStatus: isApprove ? 'Revision Approved' : 'Revision Rejected',
+      remarks: (isApprove
+        ? `[REV_APPROVED] ${decisionRemarks || 'Approved for one controlled revision'}`
+        : `[REV_REJECTED] ${decisionRemarks || 'Revision request rejected'}`
+      ).slice(0, 495),
+    };
+
+    const res = upsertCustomerPI(
+      {
+        ...pi,
+        approvalHistory: [entry, ...(pi.approvalHistory || [])],
+      },
+      {
+        action: isApprove ? 'PI_REVISION_APPROVED' : 'PI_REVISION_REJECTED',
+        details: isApprove
+          ? `Revision approved by ${currentUser.fullName} (${currentUser.role}) for ${pi.piNumber}. ${decisionRemarks}`
+          : `Revision rejected by ${currentUser.fullName} (${currentUser.role}) for ${pi.piNumber}. ${decisionRemarks}`,
+      }
+    );
+
+    setRevDecisionState(null);
+    if (res.ok) {
+      notify(
+        isApprove
+          ? `Revision approved for ${pi.piNumber}. You can now click "Edit Revision" to apply changes (PI will auto-lock after saving).`
+          : `Revision request rejected for ${pi.piNumber}. PI remains locked.`,
+        isApprove ? 'success' : 'warning'
+      );
+    }
   };
 
   const handleWorkflowTransition = (pi: CustomerPI, nextStatus: PIStatus, note?: string) => {
@@ -1281,34 +1706,39 @@ export const CustomerPIView: React.FC = () => {
       notify('Current user role lacks Approve/Reject permission for PIs.', 'error');
       return;
     }
-    if (nextStatus === 'Cancelled') {
-      const hasLinkedPO = state.supplierPOs.some(
-        (po) => po.status !== 'Cancelled' && (po.piId === pi.id || po.piNumber === pi.piNumber)
-      );
-      if (hasLinkedPO) {
-        notify(`Cannot cancel ${pi.piNumber}: Active Supplier PO(s) exist.`, 'error');
-        return;
-      }
+    const lock = piLockMap.get(pi.id);
+    if (nextStatus === 'Cancelled' && lock && !lock.canCancel) {
+      notify(lock.reasonText, 'error');
+      return;
     }
 
     const todayIso = getTodayLocalIsoDate();
+    const nowIso = new Date().toISOString();
     const historyEntry: ApprovalHistoryEntry = {
       id: `ah-pi-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-      date: todayIso,
+      date: nowIso,
       userName: currentUser.fullName,
       userRole: currentUser.role,
       previousStatus: pi.status,
       newStatus: nextStatus,
-      remarks: note || `Status changed to ${nextStatus}`,
+      remarks: note || `Status changed from ${pi.status} to ${nextStatus}`,
     };
 
-    upsertCustomerPI({
-      ...pi,
-      status: nextStatus,
-      approvedBy: nextStatus === 'Approved' ? currentUser.fullName : pi.approvedBy,
-      approvedAt: nextStatus === 'Approved' ? todayIso : pi.approvedAt,
-      approvalHistory: [historyEntry, ...(pi.approvalHistory || [])],
-    });
+    const res = upsertCustomerPI(
+      {
+        ...pi,
+        status: nextStatus,
+        approvedBy: nextStatus === 'Approved' ? currentUser.fullName : pi.approvedBy,
+        approvedAt: nextStatus === 'Approved' ? todayIso : pi.approvedAt,
+        approvalHistory: [historyEntry, ...(pi.approvalHistory || [])],
+      },
+      {
+        action: nextStatus === 'Cancelled' ? 'CANCEL_PI' : 'PI_STATUS_CHANGE',
+        details: `[Status] Status: ${pi.status} -> ${nextStatus}${note ? ` (${note})` : ''}`,
+      }
+    );
+
+    if (!res.ok) return;
 
     if (nextStatus === 'Approved') {
       notify(`PI ${pi.piNumber} Approved.`, 'success');
@@ -1325,38 +1755,37 @@ export const CustomerPIView: React.FC = () => {
       notify('Permission denied.', 'error');
       return;
     }
-    const todayIso = getTodayLocalIsoDate();
-    const nextRev = (pi.revisionNo || 1) + 1;
-    const revised: CustomerPI = {
-      ...pi,
-      status: 'Under Approval',
-      revisionNo: nextRev,
-      revisions: [
-        ...(pi.revisions || []),
-        {
-          revisionNo: nextRev,
-          date: todayIso,
-          changedBy: currentUser.fullName,
-          summary: `Opened Revision ${nextRev} for commercial review`,
-          previousAmountUsd: pi.grandTotalAmountUsd,
-        },
-      ],
-      approvalHistory: [
-        {
-          id: `ah-pi-${Date.now()}`,
-          date: todayIso,
-          userName: currentUser.fullName,
-          userRole: currentUser.role,
-          previousStatus: pi.status,
-          newStatus: 'Under Approval',
-          remarks: `Opened Revision ${nextRev}`,
-        },
-        ...(pi.approvalHistory || []),
-      ],
-    };
-    upsertCustomerPI(revised);
-    handleEditPI(revised);
-    notify(`Opened Revision ${nextRev} for ${pi.piNumber}.`, 'info');
+    const lock = piLockMap.get(pi.id);
+    if (lock?.hardLocked) {
+      notify(lock.reasonText, 'error');
+      return;
+    }
+    if (lock?.hasActivePO) {
+      if (lock.level === 'PO_REVISION_APPROVED') {
+        loadPiIntoEditor(pi, lock.revisionGate.requestReason || '');
+        notify(
+          `Loaded ${pi.piNumber} in Approved Revision mode. Save to record Rev ${(pi.revisionNo || 1) + 1}.`,
+          'info'
+        );
+        return;
+      }
+      if (lock.level === 'PO_REVISION_PENDING') {
+        if (currentUser.role === 'Super Admin') {
+          setRevDecisionState({ piId: pi.id, mode: 'approve' });
+        } else {
+          notify('Only Super Admin can approve pending PI revision requests.', 'warning');
+        }
+        return;
+      }
+      setRevRequestPiId(pi.id);
+      return;
+    }
+
+    loadPiIntoEditor(pi);
+    notify(
+      `Loaded ${pi.piNumber} for editing/revision — every field & line change will be saved to PI History.`,
+      'info'
+    );
   };
 
   const columns: DataColumn<CustomerPI>[] = [
@@ -1364,21 +1793,56 @@ export const CustomerPIView: React.FC = () => {
       key: 'piNumber',
       header: 'PI Number & Rev',
       sortValue: (r) => r.piNumber,
-      render: (r) => (
-        <div className="min-w-0">
-          <div className="flex items-center gap-1.5">
-            <span className="font-mono-tabular font-bold text-[#9E1B32]">{r.piNumber}</span>
-            <span className="px-1.5 py-0.5 rounded bg-[#F1F5F9] text-[10px] font-bold text-[#334155]">
-              Rev {r.revisionNo || 1}
-            </span>
+      render: (r) => {
+        const lock = piLockMap.get(r.id);
+        return (
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-mono-tabular font-bold text-[#9E1B32]">{r.piNumber}</span>
+              <span className="px-1.5 py-0.5 rounded bg-[#F1F5F9] text-[10px] font-bold text-[#334155]">
+                Rev {r.revisionNo || 1}
+              </span>
+              {lock?.hardLocked && (
+                <span
+                  title={lock.reasonText}
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#FEF2F2] border border-[#FECACA] text-[10px] font-bold text-[#B91C1C]"
+                >
+                  <Lock className="h-2.5 w-2.5" />
+                  {lock.hasDelivery ? 'Delivered' : 'Goods Recv.'}
+                </span>
+              )}
+              {!lock?.hardLocked && lock?.hasActivePO && (
+                <span
+                  title={lock.reasonText}
+                  className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border text-[10px] font-bold ${
+                    lock.level === 'PO_REVISION_APPROVED'
+                      ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#047857]'
+                      : lock.level === 'PO_REVISION_PENDING'
+                      ? 'bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8]'
+                      : 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]'
+                  }`}
+                >
+                  {lock.level === 'PO_REVISION_APPROVED' ? (
+                    <Unlock className="h-2.5 w-2.5" />
+                  ) : (
+                    <ShieldAlert className="h-2.5 w-2.5" />
+                  )}
+                  {lock.level === 'PO_REVISION_APPROVED'
+                    ? 'Rev Approved'
+                    : lock.level === 'PO_REVISION_PENDING'
+                    ? 'Rev Pending'
+                    : 'PO Locked'}
+                </span>
+              )}
+            </div>
+            <ExpandableClampText
+              text={`${formatDate(r.piDate)} · Ref: ${r.customerOrderRef || '—'}`}
+              maxLines={2}
+              className="text-[11px] text-[#64748B]"
+            />
           </div>
-          <ExpandableClampText
-            text={`${r.piDate} · Ref: ${r.customerOrderRef || '—'}`}
-            maxLines={2}
-            className="text-[11px] text-[#64748B]"
-          />
-        </div>
-      ),
+        );
+      },
     },
     {
       key: 'customer',
@@ -1428,13 +1892,30 @@ export const CustomerPIView: React.FC = () => {
     },
     {
       key: 'status',
-      header: 'Workflow Status',
+      header: 'Workflow & Control',
       sortValue: (r) => r.status,
       render: (r) => {
+        const lock = piLockMap.get(r.id);
         const canApproveRow = ['Draft', 'Open', 'Submitted', 'Under Approval'].includes(r.status);
         return (
           <div className="space-y-1">
             <StatusBadge label={r.status} tone={getToneForStatus(r.status)} />
+            {lock && lock.level !== 'UNLOCKED' && (
+              <p
+                className={`text-[10px] font-semibold leading-tight ${
+                  lock.hardLocked
+                    ? 'text-[#B91C1C]'
+                    : lock.level === 'PO_REVISION_APPROVED'
+                    ? 'text-[#047857]'
+                    : lock.level === 'PO_REVISION_PENDING'
+                    ? 'text-[#1D4ED8]'
+                    : 'text-[#B45309]'
+                }`}
+                title={lock.reasonText}
+              >
+                {lock.badgeLabel}
+              </p>
+            )}
             <div className="flex flex-wrap gap-2">
               {canApproveRow && can('Approve') && (
                 <button
@@ -1456,6 +1937,26 @@ export const CustomerPIView: React.FC = () => {
                   Reject
                 </button>
               )}
+              {lock?.level === 'PO_REVISION_PENDING' && currentUser.role === 'Super Admin' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setRevDecisionState({ piId: r.id, mode: 'approve' })}
+                    className="inline-flex items-center gap-0.5 text-[10px] font-bold text-[#047857] hover:underline"
+                  >
+                    <Unlock className="h-3 w-3" />
+                    Approve Rev
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRevDecisionState({ piId: r.id, mode: 'reject' })}
+                    className="inline-flex items-center gap-0.5 text-[10px] font-bold text-[#B91C1C] hover:underline"
+                  >
+                    <X className="h-3 w-3" />
+                    Reject Rev
+                  </button>
+                </>
+              )}
             </div>
           </div>
         );
@@ -1465,71 +1966,182 @@ export const CustomerPIView: React.FC = () => {
       key: 'actions',
       header: 'Actions',
       align: 'right',
-      render: (r) => (
-        <div className="inline-flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setPrintingPI(r)}
-            className="inline-flex items-center gap-1 rounded-md bg-[#9E1B32] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#7D1527]"
-          >
-            <Printer className="h-3 w-3" />
-            <span>Print</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setHistoryPI(r)}
-            className="p-1.5 rounded-md border border-[#CBD5E1] text-[#334155] hover:bg-[#F1F5F9]"
-            title="Approval & Snapshot History"
-          >
-            <History className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => handleCreateRevision(r)}
-            className="p-1.5 rounded-md border border-[#CBD5E1] text-[#334155] hover:bg-[#F1F5F9]"
-            title="Create Revision"
-          >
-            <CopyPlus className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => handleEditPI(r)}
-            className="rounded-md border border-[#CBD5E1] px-2 py-1 text-[11px] font-semibold text-[#334155] hover:bg-[#F1F5F9]"
-          >
-            Edit
-          </button>
-          {r.status !== 'Cancelled' && r.status !== 'Completed' && (
+      render: (r) => {
+        const lock = piLockMap.get(r.id);
+        const historyCount = buildUnifiedPiHistory(r, state.auditLogs).length;
+        const isHardLocked = Boolean(lock?.hardLocked);
+        const isPoLocked = Boolean(lock?.hasActivePO && lock?.level === 'PO_APPROVAL_REQUIRED');
+        const isRevPending = lock?.level === 'PO_REVISION_PENDING';
+        const isRevApproved = lock?.level === 'PO_REVISION_APPROVED';
+
+        const mailLog = piMailLogs[r.id];
+        const sentCount =
+          (mailLog?.customerSentAt ? 1 : 0) + (mailLog?.factorySentAt ? 1 : 0);
+
+        return (
+          <div className="inline-flex items-center gap-1 whitespace-nowrap">
             <button
               type="button"
-              onClick={() => handleWorkflowTransition(r, 'Cancelled', 'Cancelled by user')}
-              className="p-1 rounded-md border border-[#FDE68A] text-[#B45309] hover:bg-[#FFFBEB]"
-              title="Cancel PI"
+              onClick={() => setShortMailState({ pi: r, justCreated: false })}
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                sentCount === 2
+                  ? 'bg-[#059669] text-white hover:bg-[#047857]'
+                  : sentCount === 1
+                  ? 'bg-[#D97706] text-white hover:bg-[#B45309]'
+                  : 'bg-[#1D4ED8] text-white hover:bg-[#1E40AF]'
+              }`}
+              title={
+                sentCount === 2
+                  ? 'Short Mail sent to both Customer & Factory Operations (click to view/resend)'
+                  : sentCount === 1
+                  ? '1 of 2 Short Mails sent (click to send remaining Customer / Factory Ops mail)'
+                  : 'Send Short Mail to Customer & Factory Operations'
+              }
             >
-              <Ban className="h-3.5 w-3.5" />
+              <Mail className="h-3 w-3" />
+              <span>{sentCount === 2 ? 'Mailed ✓' : sentCount === 1 ? 'Mail (1/2)' : 'Mail'}</span>
             </button>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              if (!can('Delete Draft')) {
-                notify('Only authorized roles can delete PIs.', 'error');
-                return;
-              }
-              const hasPO = state.supplierPOs.some((po) => po.piId === r.id);
-              if (hasPO) {
-                notify(`Cannot delete ${r.piNumber}: Linked PO(s) exist.`, 'error');
-                return;
-              }
-              deleteCustomerPI(r.id);
-              notify(`Deleted PI ${r.piNumber}`, 'info');
-            }}
-            className="p-1 rounded-md border border-[#FECACA] text-[#B91C1C] hover:bg-[#FEF2F2]"
-            title="Delete PI"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      ),
+            <button
+              type="button"
+              onClick={() => setPrintingPI(r)}
+              className="inline-flex items-center gap-1 rounded-md bg-[#9E1B32] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#7D1527]"
+              title="Preview & Print PI (A4)"
+            >
+              <Printer className="h-3 w-3" />
+              <span>Print</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => generateCustomerPiPdf(r, state.settings)}
+              className="inline-flex items-center gap-1 rounded-md bg-[#1E293B] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#0F172A]"
+              title="Download PI PDF (A4)"
+            >
+              <Download className="h-3 w-3" />
+              <span>PDF</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setHistoryPiId(r.id)}
+              className="inline-flex items-center gap-1 rounded-md border border-[#CBD5E1] bg-white px-2 py-1 text-[11px] font-semibold text-[#334155] hover:bg-[#F1F5F9]"
+              title="View Complete PI Change & Revision History (Who, When, What Changed)"
+            >
+              <History className="h-3 w-3 text-[#9E1B32]" />
+              <span>History</span>
+              {historyCount > 0 && (
+                <span className="px-1 rounded bg-[#F1F5F9] text-[10px] font-mono-tabular font-bold text-[#0F172A]">
+                  {historyCount}
+                </span>
+              )}
+            </button>
+
+            {isHardLocked ? (
+              <button
+                type="button"
+                onClick={() => notify(lock?.reasonText || 'PI is permanently locked.', 'error')}
+                className="inline-flex items-center gap-1 rounded-md border border-[#FECACA] bg-[#FEF2F2] px-2 py-1 text-[11px] font-semibold text-[#B91C1C] cursor-not-allowed"
+                title={lock?.reasonText}
+              >
+                <Lock className="h-3 w-3" />
+                <span>Locked</span>
+              </button>
+            ) : isPoLocked ? (
+              <button
+                type="button"
+                onClick={() => setRevRequestPiId(r.id)}
+                className="inline-flex items-center gap-1 rounded-md border border-[#FDE68A] bg-[#FFFBEB] px-2 py-1 text-[11px] font-semibold text-[#B45309] hover:bg-[#FEF3C7]"
+                title={lock?.reasonText}
+              >
+                <ShieldAlert className="h-3 w-3" />
+                <span>Req. Revision</span>
+              </button>
+            ) : isRevPending ? (
+              <button
+                type="button"
+                onClick={() => handleEditPI(r)}
+                className="inline-flex items-center gap-1 rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-2 py-1 text-[11px] font-semibold text-[#1D4ED8] hover:bg-[#DBEAFE]"
+                title={lock?.reasonText}
+              >
+                <ShieldCheck className="h-3 w-3" />
+                <span>{currentUser.role === 'Super Admin' ? 'Review Rev' : 'Super Admin Req.'}</span>
+              </button>
+            ) : isRevApproved ? (
+              <button
+                type="button"
+                onClick={() => handleEditPI(r)}
+                className="inline-flex items-center gap-1 rounded-md bg-[#047857] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#065F46]"
+                title={lock?.reasonText}
+              >
+                <Unlock className="h-3 w-3" />
+                <span>Edit Rev</span>
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleCreateRevision(r)}
+                  className="p-1.5 rounded-md border border-[#CBD5E1] text-[#334155] hover:bg-[#F1F5F9]"
+                  title="Revise PI (Records full change history)"
+                >
+                  <CopyPlus className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleEditPI(r)}
+                  className="rounded-md border border-[#CBD5E1] px-2 py-1 text-[11px] font-semibold text-[#334155] hover:bg-[#F1F5F9]"
+                >
+                  Edit
+                </button>
+              </>
+            )}
+
+            {r.status !== 'Cancelled' && r.status !== 'Completed' && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (lock && !lock.canCancel) {
+                    notify(lock.reasonText, 'error');
+                    return;
+                  }
+                  handleWorkflowTransition(r, 'Cancelled', 'Cancelled by user');
+                }}
+                className={`p-1 rounded-md border ${
+                  lock && !lock.canCancel
+                    ? 'border-[#E2E8F0] text-[#94A3B8] bg-[#F8FAFC] cursor-not-allowed'
+                    : 'border-[#FDE68A] text-[#B45309] hover:bg-[#FFFBEB]'
+                }`}
+                title={lock && !lock.canCancel ? lock.reasonText : 'Cancel PI'}
+              >
+                <Ban className="h-3.5 w-3.5" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                if (!can('Delete Draft')) {
+                  notify('Only authorized roles can delete PIs.', 'error');
+                  return;
+                }
+                if (lock && !lock.canDelete) {
+                  notify(lock.reasonText, 'error');
+                  return;
+                }
+                const res = deleteCustomerPI(r.id);
+                if (res.ok) {
+                  notify(`Deleted PI ${r.piNumber}`, 'info');
+                }
+              }}
+              className={`p-1 rounded-md border ${
+                lock && !lock.canDelete
+                  ? 'border-[#E2E8F0] text-[#94A3B8] bg-[#F8FAFC] cursor-not-allowed'
+                  : 'border-[#FECACA] text-[#B91C1C] hover:bg-[#FEF2F2]'
+              }`}
+              title={lock && !lock.canDelete ? lock.reasonText : 'Delete PI'}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        );
+      },
     },
   ];
 
@@ -1559,11 +2171,10 @@ export const CustomerPIView: React.FC = () => {
 
     switch (key) {
       case 'piNumber':
-        labelText = 'PI Number (Auto)';
+        labelText = 'PI Number (Auto) *';
         control = (
           <input
             type="text"
-            required
             value={piNumber}
             onChange={(e) => setPiNumber(e.target.value)}
             className={`${inputCls} font-mono-tabular font-bold`}
@@ -1573,10 +2184,9 @@ export const CustomerPIView: React.FC = () => {
       case 'piDate':
         labelText = 'PI Date';
         control = (
-          <input
-            type="date"
+          <DateInput
             value={piDate}
-            onChange={(e) => setPiDate(e.target.value)}
+            onChange={setPiDate}
             className={inputCls}
           />
         );
@@ -1692,61 +2302,135 @@ export const CustomerPIView: React.FC = () => {
           </select>
         );
         break;
-      case 'paymentTerms':
+      case 'paymentTerms': {
         labelText = 'Payment Terms';
+        extraLabelActions = (
+          <button
+            type="button"
+            onClick={() => handleOpenNewOptionModal('Payment Term')}
+            className="inline-flex items-center gap-0.5 text-[11px] font-bold text-[#9E1B32] hover:underline whitespace-nowrap"
+            title="Add New Payment Term"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>New</span>
+          </button>
+        );
+        const dbOptions = state.productOptions.filter(
+          (o) => o.category === 'Payment Term' && o.status === 'Active'
+        );
         control = (
           <select
             value={paymentTerms}
-            onChange={(e) => setPaymentTerms(e.target.value)}
+            onChange={(e) => {
+              const val = e.target.value;
+              if (val === '__ADD_NEW__') {
+                handleOpenNewOptionModal('Payment Term');
+                return;
+              }
+              setPaymentTerms(val);
+            }}
             className={inputCls}
           >
             <option value="" />
-            <option value="LC at 30 Days Sight from Delivery Date">
-              LC at 30 Days Sight from Delivery Date
-            </option>
-            <option value="LC at 60 Days Sight from Delivery Date">
-              LC at 60 Days Sight from Delivery Date
-            </option>
-            <option value="TT / Cheque within 15 Days of Delivery">
-              TT / Cheque within 15 Days of Delivery
-            </option>
-            <option value="Advance 100% TT before Dispatch">
-              Advance 100% TT before Dispatch
-            </option>
+            <option value="__ADD_NEW__">+ Add New Payment Term...</option>
+            {dbOptions.map((o) => (
+              <option key={o.id} value={o.name}>
+                {o.name}
+              </option>
+            ))}
+            {paymentTerms && !dbOptions.some((o) => o.name === paymentTerms) && (
+              <option value={paymentTerms}>{paymentTerms}</option>
+            )}
           </select>
         );
         break;
-      case 'shippingTerm':
+      }
+      case 'shippingTerm': {
         labelText = 'Shipping Term';
+        extraLabelActions = (
+          <button
+            type="button"
+            onClick={() => handleOpenNewOptionModal('Shipping Term')}
+            className="inline-flex items-center gap-0.5 text-[11px] font-bold text-[#9E1B32] hover:underline whitespace-nowrap"
+            title="Add New Shipping Term"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>New</span>
+          </button>
+        );
+        const dbOptions = state.productOptions.filter(
+          (o) => o.category === 'Shipping Term' && o.status === 'Active'
+        );
         control = (
           <select
             value={shippingTerm}
-            onChange={(e) => setShippingTerm(e.target.value)}
+            onChange={(e) => {
+              const val = e.target.value;
+              if (val === '__ADD_NEW__') {
+                handleOpenNewOptionModal('Shipping Term');
+                return;
+              }
+              setShippingTerm(val);
+            }}
             className={inputCls}
           >
             <option value="" />
-            <option value="CPT">CPT</option>
-            <option value="FOB">FOB</option>
-            <option value="CIF">CIF</option>
-            <option value="EXW">EXW</option>
+            <option value="__ADD_NEW__">+ Add New Shipping Term...</option>
+            {dbOptions.map((o) => (
+              <option key={o.id} value={o.name}>
+                {o.name}
+              </option>
+            ))}
+            {shippingTerm && !dbOptions.some((o) => o.name === shippingTerm) && (
+              <option value={shippingTerm}>{shippingTerm}</option>
+            )}
           </select>
         );
         break;
-      case 'shippingMode':
+      }
+      case 'shippingMode': {
         labelText = 'Shipping Mode';
+        extraLabelActions = (
+          <button
+            type="button"
+            onClick={() => handleOpenNewOptionModal('Shipping Mode')}
+            className="inline-flex items-center gap-0.5 text-[11px] font-bold text-[#9E1B32] hover:underline whitespace-nowrap"
+            title="Add New Shipping Mode"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>New</span>
+          </button>
+        );
+        const dbOptions = state.productOptions.filter(
+          (o) => o.category === 'Shipping Mode' && o.status === 'Active'
+        );
         control = (
           <select
             value={shippingMode}
-            onChange={(e) => setShippingMode(e.target.value)}
+            onChange={(e) => {
+              const val = e.target.value;
+              if (val === '__ADD_NEW__') {
+                handleOpenNewOptionModal('Shipping Mode');
+                return;
+              }
+              setShippingMode(val);
+            }}
             className={inputCls}
           >
             <option value="" />
-            <option value="ROAD">ROAD</option>
-            <option value="AIR">AIR</option>
-            <option value="SEA">SEA</option>
+            <option value="__ADD_NEW__">+ Add New Shipping Mode...</option>
+            {dbOptions.map((o) => (
+              <option key={o.id} value={o.name}>
+                {o.name}
+              </option>
+            ))}
+            {shippingMode && !dbOptions.some((o) => o.name === shippingMode) && (
+              <option value={shippingMode}>{shippingMode}</option>
+            )}
           </select>
         );
         break;
+      }
       case 'leadTimeDays':
         labelText = 'Lead Time (Days)';
         control = (
@@ -1763,10 +2447,9 @@ export const CustomerPIView: React.FC = () => {
       case 'estCompletion':
         labelText = 'Est. Completion';
         control = (
-          <input
-            type="date"
+          <DateInput
             value={estCompletionDate}
-            onChange={(e) => setEstCompletionDate(e.target.value)}
+            onChange={setEstCompletionDate}
             className={inputCls}
           />
         );
@@ -1784,9 +2467,24 @@ export const CustomerPIView: React.FC = () => {
         break;
     }
 
+    const fieldKey = `customer-pi:header:${key}`;
+    const defaultMandatory = /\*\s*$/.test(labelText.trim());
+    const rule = getFieldRule(state.settings, fieldKey, defaultMandatory);
+    const cleanLabel = stripTrailingAsterisk(labelText);
+
+    if (rule.hidden && !isFieldRulesActive) {
+      return null;
+    }
+
+    const isLocked = rule.readOnly && !isFieldRulesActive;
+
     return (
       <div
         key={key}
+        data-field-key={fieldKey}
+        data-field-label={cleanLabel}
+        data-field-mandatory={rule.mandatory && !rule.hidden && !rule.readOnly ? 'true' : undefined}
+        data-field-readonly={isLocked ? 'true' : undefined}
         onDragOver={(e) => {
           if (!dragHeaderKey) return;
           e.preventDefault();
@@ -1802,7 +2500,11 @@ export const CustomerPIView: React.FC = () => {
           setDragOverHeaderKey(null);
         }}
         className={`min-w-0 ${colSpanCls} transition-all ${
-          arrangeMode
+          isFieldRulesActive
+            ? rule.hidden
+              ? 'rounded-md border border-dashed border-[#EF4444]/60 bg-[#FEF2F2]/70 p-1.5 opacity-75'
+              : 'rounded-md border border-dashed border-[#3B82F6]/60 bg-[#EFF6FF]/40 p-1.5'
+            : arrangeMode
             ? 'rounded-md border border-dashed border-[#9E1B32]/40 bg-white/80 p-1.5'
             : ''
         } ${isDropTarget ? 'ring-2 ring-[#9E1B32] bg-[#FFF1F2]/70 rounded-md' : ''}`}
@@ -1827,10 +2529,80 @@ export const CustomerPIView: React.FC = () => {
                 arrangeMode ? 'text-[#9E1B32] opacity-90' : 'text-[#94A3B8] opacity-50 hover:opacity-100'
               }`}
             />
-            <label className={`${labelCls} cursor-grab`}>{labelText}</label>
+            <label className={`${labelCls} cursor-grab`}>
+              {cleanLabel}
+              {rule.mandatory && !rule.hidden && (
+                <span className="text-[#DC2626] font-extrabold ml-0.5">*</span>
+              )}
+            </label>
+            {isLocked && (
+              <span
+                title="Locked by Admin (View Only)"
+                className="inline-flex items-center gap-0.5 rounded bg-[#F1F5F9] px-1 py-0.5 text-[9px] font-bold text-[#64748B] shrink-0"
+              >
+                <Lock className="h-2.5 w-2.5" />
+              </span>
+            )}
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            {extraLabelActions}
+          <div className="flex items-center gap-1 shrink-0">
+            {!isLocked && extraLabelActions}
+            {isFieldRulesActive && (
+              <div className="inline-flex items-center gap-0.5 ml-0.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    updatePiHeaderFieldRule(fieldKey, cleanLabel, { hidden: !rule.hidden })
+                  }
+                  title={rule.hidden ? 'Hidden — Click to Show Field' : 'Visible — Click to Hide Field'}
+                  className={`inline-flex items-center gap-0.5 rounded border px-1 py-0.5 text-[9.5px] font-bold cursor-pointer ${
+                    rule.hidden
+                      ? 'border-[#FCA5A5] bg-[#FEE2E2] text-[#B91C1C]'
+                      : 'border-[#CBD5E1] bg-white text-[#334155] hover:bg-[#F1F5F9]'
+                  }`}
+                >
+                  {rule.hidden ? <EyeOff className="h-2.5 w-2.5" /> : <Eye className="h-2.5 w-2.5" />}
+                  {rule.hidden && <span>HIDDEN</span>}
+                </button>
+                <button
+                  type="button"
+                  disabled={rule.hidden}
+                  onClick={() =>
+                    updatePiHeaderFieldRule(fieldKey, cleanLabel, { readOnly: !rule.readOnly })
+                  }
+                  title={
+                    rule.readOnly
+                      ? 'View Only (Locked) — Click to allow Edit Access'
+                      : 'Full Access (Editable) — Click to Lock View Only'
+                  }
+                  className={`inline-flex items-center rounded border px-1 py-0.5 text-[9.5px] font-bold cursor-pointer disabled:opacity-40 ${
+                    rule.readOnly
+                      ? 'border-[#FCD34D] bg-[#FEF3C7] text-[#92400E]'
+                      : 'border-[#CBD5E1] bg-white text-[#047857] hover:bg-[#ECFDF5]'
+                  }`}
+                >
+                  {rule.readOnly ? <Lock className="h-2.5 w-2.5" /> : <Unlock className="h-2.5 w-2.5" />}
+                </button>
+                <button
+                  type="button"
+                  disabled={rule.hidden}
+                  onClick={() =>
+                    updatePiHeaderFieldRule(fieldKey, cleanLabel, { mandatory: !rule.mandatory })
+                  }
+                  title={
+                    rule.mandatory
+                      ? 'Mandatory (*) — Click to make Optional'
+                      : 'Optional — Click to mark Mandatory (*)'
+                  }
+                  className={`inline-flex items-center justify-center min-w-[18px] rounded border px-1 py-0.5 text-[10px] font-extrabold leading-none cursor-pointer disabled:opacity-40 ${
+                    rule.mandatory
+                      ? 'border-[#DC2626] bg-[#DC2626] text-white'
+                      : 'border-[#CBD5E1] bg-white text-[#64748B] hover:bg-[#F1F5F9]'
+                  }`}
+                >
+                  *
+                </button>
+              </div>
+            )}
             {arrangeMode && (
               <div className="inline-flex items-center gap-0.5 ml-1">
                 <button
@@ -1855,7 +2627,23 @@ export const CustomerPIView: React.FC = () => {
             )}
           </div>
         </div>
-        {control}
+        <div
+          className={
+            isLocked
+              ? 'pointer-events-none opacity-75 select-none rounded bg-[#F8FAFC]'
+              : rule.hidden && isFieldRulesActive
+              ? 'pointer-events-none opacity-50'
+              : undefined
+          }
+          aria-disabled={isLocked ? true : undefined}
+          onFocusCapture={(e) => {
+            if (isLocked) {
+              (e.target as HTMLElement).blur();
+            }
+          }}
+        >
+          {control}
+        </div>
       </div>
     );
   };
@@ -2043,7 +2831,56 @@ export const CustomerPIView: React.FC = () => {
           </div>
         }
       >
-        <form onSubmit={handleSavePI} className="space-y-3 min-w-0">
+        <form ref={piFormRef} onSubmit={handleSavePI} className="space-y-3 min-w-0">
+          {editingPiRecord && (
+            <div
+              className={`rounded-lg border px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
+                editingLockInfo?.level === 'PO_REVISION_APPROVED'
+                  ? 'border-[#6EE7B7] bg-[#ECFDF5] text-[#065F46]'
+                  : 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1E40AF]'
+              }`}
+            >
+              <div className="flex items-start gap-2 min-w-0">
+                {editingLockInfo?.level === 'PO_REVISION_APPROVED' ? (
+                  <Unlock className="h-4 w-4 shrink-0 mt-0.5" />
+                ) : (
+                  <History className="h-4 w-4 shrink-0 mt-0.5" />
+                )}
+                <div className="min-w-0">
+                  <p className="font-bold">
+                    {editingLockInfo?.level === 'PO_REVISION_APPROVED'
+                      ? `Approved Revision Mode — ${editingPiRecord.piNumber} (Rev ${
+                          editingPiRecord.revisionNo || 1
+                        } → Rev ${(editingPiRecord.revisionNo || 1) + 1})`
+                      : `Editing Existing PI — ${editingPiRecord.piNumber} (Rev ${
+                          editingPiRecord.revisionNo || 1
+                        })`}
+                  </p>
+                  <p className="text-[11px] opacity-90">
+                    {editingLockInfo?.level === 'PO_REVISION_APPROVED'
+                      ? `Approved by ${
+                          editingLockInfo.revisionGate.approvedBy || 'Approver'
+                        } on ${formatDateTime(
+                          editingLockInfo.revisionGate.approvedAt
+                        )}. Linked PO(s): ${editingLockInfo.linkedPOs
+                          .map((p) => p.poNumber)
+                          .join(', ')}. Saving logs full field/line diff and re-locks this PI.`
+                      : 'All field & line item changes will be automatically tracked in PI History (who, when, what changed).'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0 w-full sm:w-auto">
+                <input
+                  type="text"
+                  value={editChangeReason}
+                  onChange={(e) => setEditChangeReason(e.target.value)}
+                  placeholder="Change / Revision reason note (logged in History)..."
+                  className="h-7 flex-1 sm:w-72 px-2.5 text-xs rounded border border-current/25 bg-white text-[#0F172A] focus:outline-none focus:border-[#9E1B32]"
+                />
+              </div>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2.5">
             {headerFieldOrder.map((key, idx) => renderHeaderField(key, idx))}
           </div>
@@ -2507,7 +3344,11 @@ export const CustomerPIView: React.FC = () => {
                     className="inline-flex items-center gap-1.5 rounded bg-[#9E1B32] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#7D1527]"
                   >
                     <Save className="h-3.5 w-3.5" />
-                    <span>Update Proforma Invoice</span>
+                    <span>
+                      {editingLockInfo?.level === 'PO_REVISION_APPROVED'
+                        ? `Save Approved Revision (Rev ${(editingPiRecord?.revisionNo || 1) + 1})`
+                        : 'Update Proforma Invoice'}
+                    </span>
                   </button>
                   {status !== 'Approved' && can('Approve') && (
                     <button
@@ -2545,6 +3386,91 @@ export const CustomerPIView: React.FC = () => {
           ) : undefined
         }
       >
+        {pendingRevisionPIs.length > 0 && (
+          <div className="mb-3 rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-[#1E40AF]">
+                <ShieldAlert className="h-4 w-4 shrink-0" />
+                <span>
+                  Pending PI Revision Approval Requests ({pendingRevisionPIs.length})
+                </span>
+              </div>
+              <span className="text-[10px] font-semibold text-[#1D4ED8]">
+                PO Issued — Approval required before changes
+              </span>
+            </div>
+            <div className="space-y-1.5">
+              {pendingRevisionPIs.map((pi) => {
+                const lock = piLockMap.get(pi.id);
+                const gate = lock?.revisionGate;
+                return (
+                  <div
+                    key={`pending-rev-${pi.id}`}
+                    className="rounded-md border border-[#DBEAFE] bg-white px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono-tabular font-bold text-[#9E1B32]">
+                          {pi.piNumber}
+                        </span>
+                        <span className="font-semibold text-[#0F172A]">{pi.customerName}</span>
+                        <span className="text-[11px] text-[#64748B]">
+                          PO(s): {lock?.linkedPOs.map((p) => p.poNumber).join(', ')}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#334155] mt-0.5">
+                        Requested by <strong>{gate?.requestedBy || 'User'}</strong> (
+                        {formatDateTime(gate?.requestedAt)}):{' '}
+                        <span className="italic">{gate?.requestReason || 'No reason provided'}</span>
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setHistoryPiId(pi.id)}
+                        className="rounded border border-[#CBD5E1] bg-white px-2 py-1 text-[11px] font-semibold text-[#334155] hover:bg-[#F1F5F9]"
+                      >
+                        History
+                      </button>
+                      {currentUser.role === 'Super Admin' ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setRevDecisionState({ piId: pi.id, mode: 'approve' })}
+                            className="inline-flex items-center gap-1 rounded bg-[#047857] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#065F46]"
+                          >
+                            <Unlock className="h-3 w-3" />
+                            <span>Approve Revision</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setRevDecisionState({ piId: pi.id, mode: 'reject' })}
+                            className="inline-flex items-center gap-1 rounded border border-[#FECACA] bg-[#FEF2F2] px-2 py-1 text-[11px] font-semibold text-[#B91C1C] hover:bg-[#FEE2E2]"
+                          >
+                            <X className="h-3 w-3" />
+                            <span>Reject</span>
+                          </button>
+                        </>
+                      ) : (
+                        <span className="text-[11px] font-semibold text-[#1D4ED8]">
+                          Awaiting Super Admin Only
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        <div className="mb-3">
+          <ModuleApprovalStatusStrip
+            requestTypes={['PI_REVISION']}
+            title="PI Revision Approval Status (Pending / Approved / Rejected)"
+          />
+        </div>
+
         <DataTable
           data={state.customerPIs}
           columns={orderedRegisterColumns}
@@ -2564,6 +3490,7 @@ export const CustomerPIView: React.FC = () => {
               r.retailer,
               r.customerOrderRef,
               r.status,
+              piLockMap.get(r.id)?.badgeLabel || '',
             ]
               .join(' ')
               .toLowerCase()
@@ -2572,94 +3499,46 @@ export const CustomerPIView: React.FC = () => {
         />
       </MintSection>
 
-      <PrintPIModal pi={printingPI} onClose={() => setPrintingPI(null)} />
+      <PrintPIModal
+        pi={printingPI}
+        onClose={() => setPrintingPI(null)}
+        onOpenShortMail={(targetPi) => {
+          setPrintingPI(null);
+          setShortMailState({ pi: targetPi, justCreated: false });
+        }}
+      />
 
-      {/* Approval & Historical Snapshot Modal */}
-      {historyPI && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-2xl w-full max-w-3xl max-h-[85vh] flex flex-col overflow-hidden">
-            <div className="px-5 py-3.5 bg-[#9E1B32] text-white flex items-center justify-between">
-              <div>
-                <h3 className="text-sm font-bold">
-                  PI Audit, Approval History & Frozen Price Snapshots — {historyPI.piNumber}
-                </h3>
-                <p className="text-[11px] text-rose-100">
-                  {historyPI.customerName} ({historyPI.retailer}) · Status: {historyPI.status}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setHistoryPI(null)}
-                className="p-1 rounded hover:bg-white/15"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="p-5 overflow-y-auto space-y-2">
-              <div>
-                <h4 className="text-xs font-bold uppercase tracking-wide text-[#334155] mb-2">
-                  Immutable Line Snapshots (Protected from Price Book Edits)
-                </h4>
-                <table className="w-full text-xs border border-[#E2E8F0] rounded-lg overflow-hidden">
-                  <thead className="bg-[#F8FAFC] text-[#475569]">
-                    <tr>
-                      <th className="px-2.5 py-2 text-left">SKU</th>
-                      <th className="px-2.5 py-2 text-right">Qty</th>
-                      <th className="px-2.5 py-2 text-right">Selling ($)</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#F1F5F9]">
-                    {historyPI.lines.map((l) => (
-                      <tr key={l.id}>
-                        <td className="px-2.5 py-2 font-mono-tabular font-semibold text-[#9E1B32]">
-                          {l.productCode}
-                        </td>
-                        <td className="px-2.5 py-2 text-right font-mono-tabular">
-                          {formatNumber(l.qty)}
-                        </td>
-                        <td className="px-2.5 py-2 text-right font-mono-tabular font-bold text-[#065F46]">
-                          ${l.unitPriceUsd.toFixed(4)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+      {/* Post-PI Customer & Factory Operations Short Mail Modal */}
+      <PIShortMailModal
+        pi={shortMailState?.pi || null}
+        justCreated={Boolean(shortMailState?.justCreated)}
+        onClose={() => setShortMailState(null)}
+      />
 
-              <div>
-                <h4 className="text-xs font-bold uppercase tracking-wide text-[#334155] mb-2">
-                  Approval & Revision Trail
-                </h4>
-                <div className="space-y-2">
-                  {(historyPI.approvalHistory || []).map((entry) => (
-                    <div
-                      key={entry.id}
-                      className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 flex items-center justify-between text-xs"
-                    >
-                      <div>
-                        <span className="font-semibold text-[#0F172A]">{entry.userName}</span>{' '}
-                        <span className="text-[#64748B]">({entry.userRole})</span>:{' '}
-                        <span className="font-mono-tabular">{entry.previousStatus}</span> →{' '}
-                        <span className="font-bold text-[#065F46]">{entry.newStatus}</span>
-                        <p className="text-[11px] text-[#475569]">{entry.remarks}</p>
-                      </div>
-                      <span className="font-mono-tabular text-[11px] text-[#64748B]">
-                        {entry.date}
-                      </span>
-                    </div>
-                  ))}
-                  {(!historyPI.approvalHistory || historyPI.approvalHistory.length === 0) && (
-                    <p className="text-xs text-[#64748B]">
-                      Approved by {historyPI.approvedBy || 'Authorized Approver'} on{' '}
-                      {historyPI.approvedAt || historyPI.piDate}.
-                    </p>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Complete PI Change, Revision & Lifecycle History Modal */}
+      <PIHistoryModal
+        pi={historyPI}
+        lockInfo={historyPI ? piLockMap.get(historyPI.id) || null : null}
+        auditLogs={state.auditLogs}
+        onClose={() => setHistoryPiId(null)}
+      />
+
+      {/* PO-Issued PI Revision Approval Request Modal */}
+      <PIRevisionRequestModal
+        pi={revRequestPI}
+        lockInfo={revRequestPI ? piLockMap.get(revRequestPI.id) || null : null}
+        onClose={() => setRevRequestPiId(null)}
+        onSubmitRequest={handleSubmitRevisionRequest}
+      />
+
+      {/* Approver Decision Modal (Approve / Reject PO-Linked PI Revision) */}
+      <PIRevisionDecisionModal
+        pi={revDecisionPI}
+        lockInfo={revDecisionPI ? piLockMap.get(revDecisionPI.id) || null : null}
+        mode={revDecisionState?.mode || 'approve'}
+        onClose={() => setRevDecisionState(null)}
+        onConfirm={handleConfirmRevisionDecision}
+      />
       {/* Customer Master Quick-Add / Edit / Delete Modal */}
       {customerModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overflow-y-auto">
@@ -2677,7 +3556,7 @@ export const CustomerPIView: React.FC = () => {
                       ? state.settings.customers.find((c) => c.id === editingCustomerId)
                           ?.customerCode
                       : nextCustomerCode}{' '}
-                    — Synced across Master Data Hub &amp; Proforma Invoices
+                    — Synced across Master Data &amp; Proforma Invoices
                   </p>
                 </div>
               </div>
@@ -2881,6 +3760,59 @@ export const CustomerPIView: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Quick Add Product Option Modal */}
+      {newOptionModalCategory && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-xl bg-white shadow-2xl border border-[#E5E7EB] overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-3.5 bg-[#9E1B32] text-white">
+              <div className="flex items-center gap-2">
+                <Plus className="h-4 w-4" />
+                <h2 className="text-sm font-bold">Add New {newOptionModalCategory}</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNewOptionModalCategory(null)}
+                className="p-1.5 rounded-lg hover:bg-white/15 transition-colors"
+                title="Close"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveNewOptionModal} className="p-5 space-y-4">
+              <div>
+                <label className={labelCls}>{newOptionModalCategory} Name *</label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  value={newOptionNameInput}
+                  onChange={(e) => setNewOptionNameInput(e.target.value)}
+                  placeholder={`Enter new ${newOptionModalCategory}...`}
+                  className={inputCls}
+                />
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#E5E7EB]">
+                <button
+                  type="button"
+                  onClick={() => setNewOptionModalCategory(null)}
+                  className="rounded-lg border border-[#CBD5E1] bg-white px-4 py-2 text-xs font-semibold text-[#334155] hover:bg-[#F1F5F9]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#9E1B32] px-4 py-2 text-xs font-semibold text-white hover:bg-[#7D1527]"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  <span>Save &amp; Select</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       <PILineExcelPasteModal
         open={excelPasteModalOpen}
         onClose={() => setExcelPasteModalOpen(false)}

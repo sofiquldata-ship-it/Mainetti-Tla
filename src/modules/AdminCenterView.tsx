@@ -11,7 +11,6 @@ import {
   Settings,
   ShieldCheck,
   Upload,
-  UserPlus,
 } from 'lucide-react';
 import { ArrangeableBlockGrid, ArrangeableFieldGrid } from '../components/ui/ArrangeableGrid';
 import { DataColumn, DataTable } from '../components/ui/DataTable';
@@ -25,17 +24,16 @@ import {
   AuditLogEntry,
   CustomerMaster,
   ErpDatabaseState,
-  ErpRole,
-  ErpUser,
   ImportBatchRecord,
   SupplierMaster,
 } from '../types/erp';
 import {
   buildArtworkFormulas,
+  formatDateTime,
   getNextCustomerCode,
   getNextSupplierCode,
-  getRolePermissionsList,
 } from '../utils/calculations';
+import { UserAccessManagerPanel } from './UserAccessManagerPanel';
 import {
   ParsedExcelWorkbook,
   downloadImportErrorsExcel,
@@ -43,7 +41,8 @@ import {
   inspectExcelWorkbook,
 } from '../utils/excel';
 import { mapAndValidatePriceBookRows } from '../utils/priceBookImport';
-import { MAINETTI_COMPANY_LOGO_PATH } from '../utils/companyLogo';
+import { stripPriceBookMetaFromDetails } from '../utils/priceBookAuditGuard';
+import { MAINETTI_COMPANY_LOGO_PATH, normalizeUploadedLogoDataUrl } from '../utils/companyLogo';
 import {
   SqlHealthResponse,
   SqlTableSummaryRow,
@@ -53,27 +52,6 @@ import {
 
 type AdminTab = 'rbac' | 'import-center' | 'config' | 'audit' | 'backup';
 
-const ALL_ROLES: ErpRole[] = [
-  'Super Admin',
-  'ERP Administrator',
-  'Management',
-  'Product Development',
-  'TS Executive',
-  'Sales Executive',
-  'Commercial Executive',
-  'Procurement Officer',
-  'Procurement Manager',
-  'Store Officer',
-  'Store Manager',
-  'Quality Inspector',
-  'Logistics Officer',
-  'Accounts Executive',
-  'Finance Manager',
-  'Dispatch Officer',
-  'Security Officer',
-  'Read-Only Auditor',
-];
-
 type ImportTargetModule = 'Artwork Master' | 'Price Book' | 'Customer Master' | 'Supplier Master';
 
 export const AdminCenterView: React.FC = () => {
@@ -82,8 +60,6 @@ export const AdminCenterView: React.FC = () => {
     currentUser,
     can,
     notify,
-    setActiveUser,
-    upsertUser,
     upsertApprovalLimit,
     recordImportBatch,
     importArtworks,
@@ -92,8 +68,6 @@ export const AdminCenterView: React.FC = () => {
     upsertSupplierMaster,
     updateSettings,
     restoreFullBackup,
-    resetToSeedData,
-    syncNowToSqlServer,
     reloadFromSqlServer,
   } = useErp();
 
@@ -110,21 +84,21 @@ export const AdminCenterView: React.FC = () => {
       if (health?.connected) {
         const summary = await fetchSqlTableSummary();
         if (summary.ok) setSqlTables(summary.data);
-        notify(`Connected to SQL Server Express (${health.database}) — ${health.tableCount} tables verified.`, 'success');
+        notify(
+          `Connected to Microsoft SQL Server Express (${health.database}) — ${health.tableCount} tables verified.`,
+          'success'
+        );
       } else {
         setSqlTables([]);
-        notify(health?.message || 'SQL Server Express not connected. Configure .env on local PC.', 'warning');
+        notify(
+          health?.message || 'Microsoft SQL Server Express is not connected. Verify server .env and SQL service.',
+          'error'
+        );
       }
     } finally {
       setSqlBusy(false);
     }
   };
-
-  // New User state
-  const [newUserName, setNewUserName] = useState('');
-  const [newUserEmail, setNewUserEmail] = useState('');
-  const [newUserDept, setNewUserDept] = useState('Procurement');
-  const [newUserRole, setNewUserRole] = useState<ErpRole>('Procurement Officer');
 
   // 14-Step Excel Import Center state
   const importFileRef = useRef<HTMLInputElement>(null);
@@ -142,30 +116,6 @@ export const AdminCenterView: React.FC = () => {
 
   // Settings form
   const [settingsDraft, setSettingsDraft] = useState(state.settings);
-
-  const handleAddUser = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!can('Manage Settings')) {
-      notify('Only Super Admin or ERP Administrator can manage users.', 'error');
-      return;
-    }
-    if (!newUserName.trim() || !newUserEmail.trim()) {
-      notify('User name and email are required.', 'error');
-      return;
-    }
-    const u: ErpUser = {
-      id: `usr-${Date.now()}`,
-      fullName: newUserName.trim(),
-      email: newUserEmail.trim(),
-      department: newUserDept,
-      role: newUserRole,
-      status: 'Active',
-    };
-    upsertUser(u);
-    notify(`Added user ${u.fullName} (${u.role}).`, 'success');
-    setNewUserName('');
-    setNewUserEmail('');
-  };
 
   const handleInspectExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -357,9 +307,11 @@ export const AdminCenterView: React.FC = () => {
         });
         notify(
           `Import committed to Price Book: +${res.inserted} new, ${res.updated} updated${
-            res.createdMastersCount > 0 ? ` (+${res.createdMastersCount} Master records synced)` : ''
-          }.`,
-          'success'
+            res.pendingApproval > 0
+              ? `, ${res.pendingApproval} price change(s) sent for Super Admin approval`
+              : ''
+          }${res.createdMastersCount > 0 ? ` (+${res.createdMastersCount} Master records synced)` : ''}.`,
+          res.pendingApproval > 0 ? 'warning' : 'success'
         );
       } else {
         notify('No valid Price Book rows to import.', 'warning');
@@ -461,7 +413,7 @@ export const AdminCenterView: React.FC = () => {
         notify('Invalid Mainetti ERP backup JSON file.', 'error');
         return;
       }
-      restoreFullBackup(parsed);
+      await restoreFullBackup(parsed);
     } catch {
       notify('Failed to parse backup JSON file.', 'error');
     }
@@ -483,7 +435,7 @@ export const AdminCenterView: React.FC = () => {
         <div className="flex flex-wrap items-center gap-1.5 bg-white p-1 rounded-lg border border-[#E5E7EB]">
           {(
             [
-              { id: 'rbac', label: 'Users & RBAC (18 Roles)', icon: ShieldCheck },
+              { id: 'rbac', label: 'Users & Page Access', icon: ShieldCheck },
               { id: 'import-center', label: 'Excel Import Center', icon: FileSpreadsheet },
               { id: 'config', label: 'Doc Numbers & Tax', icon: Settings },
               { id: 'audit', label: `Audit Trail (${state.auditLogs.length})`, icon: History },
@@ -508,148 +460,16 @@ export const AdminCenterView: React.FC = () => {
         </div>
       </div>
 
-      {/* TAB 1: RBAC & APPROVAL LIMITS */}
+      {/* TAB 1: USERS, PASSWORDS, PAGE ACCESS & APPROVAL LIMITS */}
       {tab === 'rbac' && (
         <ArrangeableBlockGrid
           layoutId="admin-center:rbac-sections"
-          gridClassName="space-y-2.5"
+          gridClassName="space-y-3"
           items={[
             {
               key: 'userSwitcher',
-              title: 'Section 01 — Active User & Role Switcher',
-              render: () => (
-                <MintSection
-                  stepNumber="01"
-                  title="Active User & Role Switcher (Live RBAC Testing)"
-                  subtitle={`Signed in as: ${currentUser.fullName} (${currentUser.role})`}
-                >
-                  <ArrangeableBlockGrid
-                    layoutId="admin-center:user-cards"
-                    gridClassName="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3"
-                    items={state.users.map((u) => ({
-                      key: u.id,
-                      title: `${u.fullName} (${u.role})`,
-                      render: () => {
-                        const isActive = u.id === currentUser.id;
-                        const perms = getRolePermissionsList(u.role);
-                        return (
-                          <div
-                            className={`p-3.5 rounded-lg border bg-white flex flex-col justify-between gap-2 h-full ${
-                              isActive
-                                ? 'border-[#9E1B32] ring-2 ring-[#9E1B32]/15'
-                                : 'border-[#E5E7EB]'
-                            }`}
-                          >
-                            <div>
-                              <div className="flex items-center justify-between gap-2">
-                                <p className="text-xs font-bold text-[#0F172A]">{u.fullName}</p>
-                                <StatusBadge label={u.role} tone={isActive ? 'danger' : 'indigo'} />
-                              </div>
-                              <p className="text-[11px] text-[#64748B] mt-0.5">
-                                {u.department} · {u.email}
-                              </p>
-                              <p className="text-[10px] text-[#475569] mt-2 leading-relaxed">
-                                Permissions: {perms.join(', ')}
-                              </p>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setActiveUser(u.id);
-                                notify(
-                                  `Switched active session to ${u.fullName} (${u.role}).`,
-                                  'info'
-                                );
-                              }}
-                              className={`w-full py-1.5 rounded-md text-xs font-semibold ${
-                                isActive
-                                  ? 'bg-[#9E1B32] text-white'
-                                  : 'border border-[#CBD5E1] text-[#334155] hover:bg-[#F8FAFC]'
-                              }`}
-                            >
-                              {isActive ? 'Active Session' : 'Switch to This User'}
-                            </button>
-                          </div>
-                        );
-                      },
-                    }))}
-                  />
-
-                  <form
-                    onSubmit={handleAddUser}
-                    className="mt-4 pt-4 border-t border-[#D1FAE5] space-y-3"
-                  >
-                    <ArrangeableFieldGrid
-                      layoutId="admin-center:add-user-form"
-                      gridClassName="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"
-                      items={[
-                        {
-                          key: 'fullName',
-                          label: 'Full Name *',
-                          render: () => (
-                            <input
-                              type="text"
-                              value={newUserName}
-                              onChange={(e) => setNewUserName(e.target.value)}
-                              className={inputCls}
-                            />
-                          ),
-                        },
-                        {
-                          key: 'email',
-                          label: 'Email *',
-                          render: () => (
-                            <input
-                              type="email"
-                              value={newUserEmail}
-                              onChange={(e) => setNewUserEmail(e.target.value)}
-                              className={inputCls}
-                            />
-                          ),
-                        },
-                        {
-                          key: 'department',
-                          label: 'Department',
-                          render: () => (
-                            <input
-                              type="text"
-                              value={newUserDept}
-                              onChange={(e) => setNewUserDept(e.target.value)}
-                              className={inputCls}
-                            />
-                          ),
-                        },
-                        {
-                          key: 'role',
-                          label: 'Role',
-                          render: () => (
-                            <select
-                              value={newUserRole}
-                              onChange={(e) => setNewUserRole(e.target.value as ErpRole)}
-                              className={inputCls}
-                            >
-                              {ALL_ROLES.map((r) => (
-                                <option key={r} value={r}>
-                                  {r}
-                                </option>
-                              ))}
-                            </select>
-                          ),
-                        },
-                      ]}
-                    />
-                    <div className="flex justify-end">
-                      <button
-                        type="submit"
-                        className="h-9 px-3 rounded-lg bg-[#9E1B32] text-white text-xs font-semibold hover:bg-[#7D1527] inline-flex items-center justify-center gap-1.5"
-                      >
-                        <UserPlus className="h-3.5 w-3.5" />
-                        <span>Add User</span>
-                      </button>
-                    </div>
-                  </form>
-                </MintSection>
-              ),
+              title: 'Section 01 — Users, Passwords & Page Read/Write Access Control',
+              render: () => <UserAccessManagerPanel />,
             },
             {
               key: 'approvalLimits',
@@ -937,10 +757,10 @@ export const AdminCenterView: React.FC = () => {
               </div>
               <div>
                 <p className="text-xs font-bold text-[#0F172A]">
-                  Company Logo (PO Print &amp; PDF Letterhead)
+                  Company Logo (Full ERP — Sidebar, PO, PI, Challan &amp; Challan Plan)
                 </p>
                 <p className="text-[11px] text-[#64748B]">
-                  Upload PNG / JPG logo to display on Official Purchase Orders &amp; Downloaded PDFs.
+                  Upload PNG / JPG / WEBP / SVG logo to display across the entire ERP (Sidebar, PO, PI, Delivery Challan, Challan Plan, Invoices &amp; PDFs).
                 </p>
               </div>
             </div>
@@ -949,26 +769,25 @@ export const AdminCenterView: React.FC = () => {
                 ref={companyLogoRef}
                 type="file"
                 accept="image/png,image/jpeg,image/webp,image/svg+xml"
-                onChange={(e) => {
+                onChange={async (e) => {
                   const file = e.target.files?.[0];
-                  if (!file) return;
-                  const reader = new FileReader();
-                  reader.onload = () => {
-                    if (typeof reader.result === 'string') {
-                      const nextSettings = {
-                        ...state.settings,
-                        companyLogoDataUri: reader.result,
-                      };
-                      updateSettings(nextSettings);
-                      setSettingsDraft((prev) => ({
-                        ...prev,
-                        companyLogoDataUri: reader.result as string,
-                      }));
-                      notify('Company logo updated permanently for PO Prints & PDFs.', 'success');
-                    }
-                  };
-                  reader.readAsDataURL(file);
                   e.target.value = '';
+                  if (!file) return;
+                  try {
+                    const normalizedUri = await normalizeUploadedLogoDataUrl(file);
+                    const nextSettings = {
+                      ...state.settings,
+                      companyLogoDataUri: normalizedUri,
+                    };
+                    updateSettings(nextSettings);
+                    setSettingsDraft((prev) => ({
+                      ...prev,
+                      companyLogoDataUri: normalizedUri,
+                    }));
+                    notify('Company logo updated across the full ERP.', 'success');
+                  } catch {
+                    notify('Could not read uploaded logo image.', 'error');
+                  }
                 }}
                 className="hidden"
               />
@@ -1241,7 +1060,7 @@ export const AdminCenterView: React.FC = () => {
             rowKey={(log) => log.id}
             searchPlaceholder="Search user, module, action, doc ref..."
             searchFilter={(log, q) =>
-              `${log.userName} ${log.userRole} ${log.module} ${log.action} ${log.documentRef} ${log.details}`
+              `${log.userName} ${log.userRole} ${log.module} ${log.action} ${log.documentRef} ${stripPriceBookMetaFromDetails(log.details)}`
                 .toLowerCase()
                 .includes(q)
             }
@@ -1253,7 +1072,7 @@ export const AdminCenterView: React.FC = () => {
                   sortValue: (log) => log.timestamp,
                   render: (log) => (
                     <span className="font-mono-tabular text-[11px] text-[#64748B]">
-                      {log.timestamp.replace('T', ' ').slice(0, 19)}
+                      {formatDateTime(log.timestamp)}
                     </span>
                   ),
                 },
@@ -1297,7 +1116,11 @@ export const AdminCenterView: React.FC = () => {
                 {
                   key: 'details',
                   header: 'Details',
-                  render: (log) => <span className="text-[#475569]">{log.details}</span>,
+                  render: (log) => (
+                    <span className="text-[#475569]">
+                      {stripPriceBookMetaFromDetails(log.details)}
+                    </span>
+                  ),
                 },
               ] as DataColumn<AuditLogEntry>[]
             }
@@ -1310,8 +1133,8 @@ export const AdminCenterView: React.FC = () => {
         <div className="space-y-3">
           <MintSection
             stepNumber="01"
-            title="Database Backup, Restore & Seed Reset"
-            subtitle="Export or restore complete ERP snapshots (JSON) or reset DEMO seed data"
+            title="SQL Server Express JSON Backup & Restore"
+            subtitle="Export complete ERP snapshots (JSON) or restore an existing backup directly into Microsoft SQL Server Express"
           >
             <input
               ref={jsonBackupRef}
@@ -1339,24 +1162,15 @@ export const AdminCenterView: React.FC = () => {
                 className="h-9 px-4 rounded-lg border border-[#CBD5E1] bg-white text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC] inline-flex items-center gap-1.5"
               >
                 <Upload className="h-3.5 w-3.5 text-[#9E1B32]" />
-                <span>Restore from JSON Backup</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={resetToSeedData}
-                className="h-9 px-4 rounded-lg border border-[#F3C5CD] bg-[#F9EBEE] text-xs font-semibold text-[#881337] hover:bg-[#F5DCE1] inline-flex items-center gap-1.5"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>Reset to DEMO Seed Data</span>
+                <span>Restore Backup to SQL Server</span>
               </button>
             </div>
           </MintSection>
 
           <MintSection
             stepNumber="02"
-            title="Local SQL Server Express Synchronization (40 Dedicated Tables)"
-            subtitle="Configure DB_SERVER, DB_INSTANCE, DB_NAME, DB_USER, DB_PASSWORD in .env on your local PC and run scripts 01–05 in /database/"
+            title="Microsoft SQL Server Express Live Connection & Table Audit"
+            subtitle="All business records are persisted in real time via REST API to your 40 normalized SQL Server Express tables"
           >
             <div className="space-y-3">
               <div className="flex flex-wrap items-center gap-3">
@@ -1376,7 +1190,7 @@ export const AdminCenterView: React.FC = () => {
                   onClick={async () => {
                     setSqlBusy(true);
                     try {
-                      const res = await syncNowToSqlServer();
+                      const res = await reloadFromSqlServer();
                       if (res.ok) {
                         const summary = await fetchSqlTableSummary();
                         if (summary.ok) setSqlTables(summary.data);
@@ -1387,24 +1201,7 @@ export const AdminCenterView: React.FC = () => {
                   }}
                   className="h-9 px-4 rounded-lg bg-[#047857] text-white text-xs font-semibold hover:bg-[#065F46] disabled:opacity-60 inline-flex items-center gap-1.5"
                 >
-                  <Database className="h-3.5 w-3.5" />
-                  <span>Push All Data to SQL Server Tables</span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={sqlBusy}
-                  onClick={async () => {
-                    setSqlBusy(true);
-                    try {
-                      await reloadFromSqlServer();
-                    } finally {
-                      setSqlBusy(false);
-                    }
-                  }}
-                  className="h-9 px-4 rounded-lg border border-[#CBD5E1] bg-white text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC] disabled:opacity-60 inline-flex items-center gap-1.5"
-                >
-                  <RefreshCw className="h-3.5 w-3.5 text-[#1E293B]" />
+                  <RefreshCw className="h-3.5 w-3.5" />
                   <span>Reload Live Data from SQL Server</span>
                 </button>
               </div>
@@ -1417,8 +1214,12 @@ export const AdminCenterView: React.FC = () => {
                       <span className="font-mono-tabular">{sqlHealth.database}</span>
                     </div>
                     <StatusBadge
-                      label={sqlHealth.connected ? `Connected (${sqlHealth.tableCount} tables)` : 'Local Storage Mode'}
-                      tone={sqlHealth.connected ? 'success' : 'warning'}
+                      label={
+                        sqlHealth.connected
+                          ? `Connected (${sqlHealth.tableCount} tables)`
+                          : `Disconnected (${sqlHealth.errorCode || 'ERROR'})`
+                      }
+                      tone={sqlHealth.connected ? 'success' : 'danger'}
                     />
                   </div>
                   <p className="text-[#475569]">{sqlHealth.message}</p>

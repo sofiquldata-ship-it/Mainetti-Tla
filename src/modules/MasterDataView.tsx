@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Building2, Factory, Plus, Store, Tags, Trash2, Warehouse } from 'lucide-react';
+import { Building2, Factory, Plus, Store, Tags, Trash2, Truck, Warehouse } from 'lucide-react';
 import { ArrangeableBlockGrid, ArrangeableFieldGrid } from '../components/ui/ArrangeableGrid';
 import { DataColumn, DataTable } from '../components/ui/DataTable';
 import { MintSection } from '../components/ui/MintSection';
@@ -10,10 +10,12 @@ import {
   CustomerMaster,
   RetailerMaster,
   SupplierMaster,
+  VehicleMaster,
   WarehouseMaster,
 } from '../types/erp';
 import {
   formatCurrencyUsd,
+  formatNumber,
   getNextCustomerCode,
   getNextRetailerCode,
   getNextSupplierCode,
@@ -21,7 +23,19 @@ import {
 import { ProductOptionsPanel } from './ProductOptionsPanel';
 import { FORM_INPUT_CLS } from '../utils/uiStyles';
 
-type MasterTab = 'customers' | 'retailers' | 'suppliers' | 'warehouses' | 'product-options';
+type MasterTab =
+  | 'customers'
+  | 'retailers'
+  | 'suppliers'
+  | 'warehouses'
+  | 'vehicles'
+  | 'mushak-types'
+  | 'uom'
+  | 'materials'
+  | 'payment-terms'
+  | 'shipping-terms'
+  | 'shipping-modes'
+  | 'product-options';
 
 export const MasterDataView: React.FC = () => {
   const {
@@ -36,6 +50,8 @@ export const MasterDataView: React.FC = () => {
     deleteSupplierMaster,
     upsertWarehouse,
     deleteWarehouse,
+    upsertVehicle,
+    deleteVehicle,
   } = useErp();
 
   const [tab, setTab] = useState<MasterTab>('customers');
@@ -271,6 +287,145 @@ export const MasterDataView: React.FC = () => {
       status: 'Active',
     });
   };
+
+  // Vehicle form state & handlers
+  const [editingVehicleId, setEditingVehicleId] = useState<string | null>(null);
+  const [vForm, setVForm] = useState<Omit<VehicleMaster, 'id' | 'vehicleCode'>>({
+    vehicleNumber: '',
+    vehicleType: 'Covered Van',
+    capacityKg: 3000,
+    driverName: '',
+    driverPhone: '',
+    ownershipType: 'Company Owned',
+    status: 'Available',
+  });
+
+  const nextVehicleCode = useMemo(
+    () => `VEH-${String(state.vehicles.length + 1).padStart(2, '0')}`,
+    [state.vehicles.length]
+  );
+
+  const handleSaveVehicle = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!can(editingVehicleId ? 'Edit' : 'Create')) {
+      notify('Permission denied.', 'error');
+      return;
+    }
+    const trimmedNum = vForm.vehicleNumber.trim().toUpperCase();
+    if (!trimmedNum) {
+      notify('Vehicle Registration Number is required.', 'error');
+      return;
+    }
+    const existing = state.vehicles.find((v) => v.id === editingVehicleId);
+    const payload: VehicleMaster = {
+      ...vForm,
+      vehicleNumber: trimmedNum,
+      id: editingVehicleId || `veh-${Date.now()}`,
+      vehicleCode: existing?.vehicleCode || nextVehicleCode,
+    };
+    upsertVehicle(payload);
+    notify(editingVehicleId ? `Updated vehicle ${trimmedNum}.` : `Registered vehicle ${trimmedNum}.`, 'success');
+    setEditingVehicleId(null);
+    setVForm({
+      vehicleNumber: '',
+      vehicleType: 'Covered Van',
+      capacityKg: 3000,
+      driverName: '',
+      driverPhone: '',
+      ownershipType: 'Company Owned',
+      status: 'Available',
+    });
+  };
+
+  const vehicleCols: DataColumn<VehicleMaster>[] = [
+    {
+      key: 'code',
+      header: 'Code & Reg No',
+      sortValue: (v) => v.vehicleNumber,
+      render: (v) => (
+        <div>
+          <p className="font-bold text-[#9E1B32]">{v.vehicleNumber}</p>
+          <p className="text-[11px] text-[#64748B] font-mono-tabular">{v.vehicleCode}</p>
+        </div>
+      ),
+    },
+    {
+      key: 'type',
+      header: 'Type & Ownership',
+      sortValue: (v) => v.vehicleType,
+      render: (v) => (
+        <div>
+          <p className="font-medium text-[#0F172A]">{v.vehicleType}</p>
+          <p className="text-[11px] text-[#64748B]">{v.ownershipType}</p>
+        </div>
+      ),
+    },
+    {
+      key: 'driver',
+      header: 'Driver Name & Phone',
+      render: (v) => (
+        <div className="text-xs">
+          <p className="font-medium text-[#0F172A]">{v.driverName || '-'}</p>
+          <p className="text-[11px] text-[#64748B] font-mono-tabular">{v.driverPhone || '-'}</p>
+        </div>
+      ),
+    },
+    {
+      key: 'capacity',
+      header: 'Capacity',
+      align: 'right',
+      sortValue: (v) => v.capacityKg,
+      render: (v) => <span className="font-mono-tabular font-semibold">{formatNumber(v.capacityKg)} Kg</span>,
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      render: (v) => <StatusBadge label={v.status} tone={v.status === 'Available' ? 'success' : 'neutral'} />,
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      align: 'right',
+      render: (v) => (
+        <div className="inline-flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              setEditingVehicleId(v.id);
+              setVForm({
+                vehicleNumber: v.vehicleNumber,
+                vehicleType: v.vehicleType,
+                capacityKg: v.capacityKg,
+                driverName: v.driverName,
+                driverPhone: v.driverPhone,
+                ownershipType: v.ownershipType,
+                status: v.status,
+              });
+            }}
+            className="rounded px-2 py-1 text-xs font-medium text-[#334155] border border-[#CBD5E1] hover:bg-[#F1F5F9]"
+          >
+            Edit
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const hasChallan = state.deliveryChallans.some((c) => c.vehicleNo.trim().toUpperCase() === v.vehicleNumber.trim().toUpperCase());
+              if (hasChallan) {
+                notify(`Cannot delete vehicle ${v.vehicleNumber}: linked Delivery Challans exist.`, 'error');
+                return;
+              }
+              deleteVehicle(v.id);
+              notify(`Removed vehicle ${v.vehicleNumber}.`, 'info');
+            }}
+            className="rounded p-1.5 text-[#64748B] hover:text-[#9E1B32] hover:bg-[#F9EBEE]"
+            title="Delete Vehicle"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      ),
+    },
+  ];
 
   const customerCols: DataColumn<CustomerMaster>[] = [
     {
@@ -638,7 +793,42 @@ export const MasterDataView: React.FC = () => {
               { id: 'retailers', label: `Retailers (${state.retailerMasters.length})`, icon: Store },
               { id: 'suppliers', label: `Suppliers (${state.supplierMasters.length})`, icon: Factory },
               { id: 'warehouses', label: `Warehouses (${state.warehouses.length})`, icon: Warehouse },
-              { id: 'product-options', label: `Product & Artwork Options (${state.productOptions.length})`, icon: Tags },
+              { id: 'vehicles', label: `Vehicles (${state.vehicles.length})`, icon: Truck },
+              {
+                id: 'mushak-types',
+                label: `Mushak Types (${state.productOptions.filter((o) => o.category === 'Mushak Product Type').length})`,
+                icon: Tags,
+              },
+              {
+                id: 'uom',
+                label: `Units of Measure (${state.productOptions.filter((o) => o.category === 'Unit of Measure').length})`,
+                icon: Tags,
+              },
+              {
+                id: 'materials',
+                label: `Materials (${state.productOptions.filter((o) => o.category === 'Material / Substrate').length})`,
+                icon: Tags,
+              },
+              {
+                id: 'payment-terms',
+                label: `Payment Terms (${state.productOptions.filter((o) => o.category === 'Payment Term').length})`,
+                icon: Tags,
+              },
+              {
+                id: 'shipping-terms',
+                label: `Shipping Terms (${state.productOptions.filter((o) => o.category === 'Shipping Term').length})`,
+                icon: Tags,
+              },
+              {
+                id: 'shipping-modes',
+                label: `Shipping Modes (${state.productOptions.filter((o) => o.category === 'Shipping Mode').length})`,
+                icon: Tags,
+              },
+              {
+                id: 'product-options',
+                label: `Label & Fold Types (${state.productOptions.filter((o) => o.category === 'Label / Product Type' || o.category === 'Fold / Finish Type').length})`,
+                icon: Tags,
+              },
             ] as const
           ).map((t) => {
             const Icon = t.icon;
@@ -1446,7 +1636,181 @@ export const MasterDataView: React.FC = () => {
         />
       )}
 
-      {tab === 'product-options' && <ProductOptionsPanel />}
+      {tab === 'vehicles' && (
+        <ArrangeableBlockGrid
+          layoutId="master-data:vehicles-sections"
+          gridClassName="space-y-2.5"
+          items={[
+            {
+              key: 'form',
+              title: 'Section 05 — Vehicle & Logistics Form',
+              render: () => (
+                <MintSection
+                  stepNumber="05"
+                  title={editingVehicleId ? 'Edit Vehicle / Van' : 'Register Delivery Vehicle & Driver'}
+                  subtitle={`Auto Vehicle Code: ${editingVehicleId ? state.vehicles.find(v => v.id === editingVehicleId)?.vehicleCode : nextVehicleCode}`}
+                >
+                  <form onSubmit={handleSaveVehicle} className="space-y-3.5">
+                    <ArrangeableFieldGrid
+                      layoutId="master-data:vehicles-form"
+                      gridClassName="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5"
+                      items={[
+                        {
+                          key: 'vehicleNumber',
+                          label: 'Vehicle Reg No *',
+                          render: () => (
+                            <input
+                              type="text"
+                              value={vForm.vehicleNumber}
+                              onChange={(e) => setVForm({ ...vForm, vehicleNumber: e.target.value })}
+                              placeholder="e.g. DM-MA-11-52-39"
+                              className={`${inputCls} font-mono-tabular uppercase`}
+                            />
+                          ),
+                        },
+                        {
+                          key: 'vehicleType',
+                          label: 'Vehicle Type',
+                          render: () => (
+                            <select
+                              value={vForm.vehicleType}
+                              onChange={(e) =>
+                                setVForm({
+                                  ...vForm,
+                                  vehicleType: e.target.value as VehicleMaster['vehicleType'],
+                                })
+                              }
+                              className={inputCls}
+                            >
+                              <option value="Covered Van">Covered Van</option>
+                              <option value="Pickup Truck">Pickup Truck</option>
+                              <option value="Cargo Mini-Van">Cargo Mini-Van</option>
+                            </select>
+                          ),
+                        },
+                        {
+                          key: 'capacityKg',
+                          label: 'Capacity (Kg)',
+                          render: () => (
+                            <input
+                              type="number"
+                              value={vForm.capacityKg}
+                              onChange={(e) => setVForm({ ...vForm, capacityKg: Number(e.target.value) })}
+                              className={`${inputCls} font-mono-tabular`}
+                            />
+                          ),
+                        },
+                        {
+                          key: 'driver',
+                          label: 'Driver Name & Phone',
+                          render: () => (
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <input
+                                type="text"
+                                placeholder="Driver Name"
+                                value={vForm.driverName}
+                                onChange={(e) => setVForm({ ...vForm, driverName: e.target.value })}
+                                className={inputCls}
+                              />
+                              <input
+                                type="text"
+                                placeholder="Phone"
+                                value={vForm.driverPhone}
+                                onChange={(e) => setVForm({ ...vForm, driverPhone: e.target.value })}
+                                className={inputCls}
+                              />
+                            </div>
+                          ),
+                        },
+                        {
+                          key: 'ownershipType',
+                          label: 'Ownership & Status',
+                          render: () => (
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <select
+                                value={vForm.ownershipType}
+                                onChange={(e) =>
+                                  setVForm({
+                                    ...vForm,
+                                    ownershipType: e.target.value as VehicleMaster['ownershipType'],
+                                  })
+                                }
+                                className={inputCls}
+                              >
+                                <option value="Company Owned">Company Owned</option>
+                                <option value="3PL Contracted">3PL Contracted</option>
+                              </select>
+                              <select
+                                value={vForm.status}
+                                onChange={(e) =>
+                                  setVForm({
+                                    ...vForm,
+                                    status: e.target.value as VehicleMaster['status'],
+                                  })
+                                }
+                                className={inputCls}
+                              >
+                                <option value="Available">Available</option>
+                                <option value="On Trip">On Trip</option>
+                                <option value="Maintenance">Maintenance</option>
+                              </select>
+                            </div>
+                          ),
+                        },
+                      ]}
+                    />
+
+                    <div className="flex justify-end gap-2">
+                      {editingVehicleId && (
+                        <button
+                          type="button"
+                          onClick={() => setEditingVehicleId(null)}
+                          className="h-9 px-3 rounded-lg border border-[#CBD5E1] text-xs font-semibold text-[#334155] hover:bg-white"
+                        >
+                          Cancel
+                        </button>
+                      )}
+                      <button
+                        type="submit"
+                        className="h-9 px-4 rounded-lg bg-[#9E1B32] text-white text-xs font-semibold hover:bg-[#7D1527] inline-flex items-center gap-1.5 whitespace-nowrap"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>{editingVehicleId ? 'Update Vehicle' : 'Register Vehicle'}</span>
+                      </button>
+                    </div>
+                  </form>
+                </MintSection>
+              ),
+            },
+            {
+              key: 'table',
+              title: 'Vehicle & Logistics Register Table',
+              render: () => (
+                <DataTable
+                  tableId="master-vehicles"
+                  data={state.vehicles}
+                  columns={vehicleCols}
+                  rowKey={(v) => v.id}
+                  searchPlaceholder="Search vehicle reg no, code, driver..."
+                  searchFilter={(v, q) =>
+                    `${v.vehicleCode} ${v.vehicleNumber} ${v.driverName} ${v.vehicleType} ${v.ownershipType}`
+                      .toLowerCase()
+                      .includes(q)
+                  }
+                />
+              ),
+            },
+          ]}
+        />
+      )}
+
+      {tab === 'mushak-types' && <ProductOptionsPanel defaultCategory="Mushak Product Type" />}
+      {tab === 'uom' && <ProductOptionsPanel defaultCategory="Unit of Measure" />}
+      {tab === 'materials' && <ProductOptionsPanel defaultCategory="Material / Substrate" />}
+      {tab === 'payment-terms' && <ProductOptionsPanel defaultCategory="Payment Term" />}
+      {tab === 'shipping-terms' && <ProductOptionsPanel defaultCategory="Shipping Term" />}
+      {tab === 'shipping-modes' && <ProductOptionsPanel defaultCategory="Shipping Mode" />}
+      {tab === 'product-options' && <ProductOptionsPanel defaultCategory="Label / Product Type" />}
     </div>
   );
 };

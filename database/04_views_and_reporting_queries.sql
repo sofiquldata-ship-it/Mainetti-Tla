@@ -44,7 +44,19 @@ AS
     UNION ALL
     SELECT Id, OptionCode AS Code, N'Material / Substrate' AS Category, MaterialName AS Name,
            DefaultHsCode, Description, Status, IsDemo, CreatedAt, UpdatedAt
-    FROM erp.Master_MaterialsSubstrates;
+    FROM erp.Master_MaterialsSubstrates
+    UNION ALL
+    SELECT Id, OptionCode AS Code, N'Payment Term' AS Category, TermName AS Name,
+           DefaultHsCode, Description, Status, IsDemo, CreatedAt, UpdatedAt
+    FROM erp.Master_PaymentTerms
+    UNION ALL
+    SELECT Id, OptionCode AS Code, N'Shipping Term' AS Category, TermName AS Name,
+           DefaultHsCode, Description, Status, IsDemo, CreatedAt, UpdatedAt
+    FROM erp.Master_ShippingTerms
+    UNION ALL
+    SELECT Id, OptionCode AS Code, N'Shipping Mode' AS Category, ModeName AS Name,
+           DefaultHsCode, Description, Status, IsDemo, CreatedAt, UpdatedAt
+    FROM erp.Master_ShippingModes;
 GO
 
 -- ----------------------------------------------------------------------------

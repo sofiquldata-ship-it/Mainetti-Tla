@@ -1,20 +1,26 @@
 import React, { useMemo, useState } from 'react';
+import { DateInput } from '../components/ui/DateInput';
 import {
   Ban,
   Check,
   CheckCircle2,
   FileDown,
+  History,
   Lock,
   Plus,
   Printer,
   RotateCcw,
   Save,
   Send,
+  ShieldCheck,
   Sparkles,
   Tag,
   Trash2,
   X,
 } from 'lucide-react';
+import { ModuleApprovalStatusStrip } from '../components/approval/ModuleApprovalStatusStrip';
+import { SpecificPoChangeRequestModal } from '../components/po/POChangeApprovalModals';
+import { POHistoryModal } from '../components/po/POHistoryModal';
 import { ArrangeableBlockGrid, ArrangeableFieldGrid } from '../components/ui/ArrangeableGrid';
 import { DataColumn, DataTable } from '../components/ui/DataTable';
 import { MintSection } from '../components/ui/MintSection';
@@ -26,9 +32,12 @@ import { FORM_INPUT_CLS, FORM_LABEL_CLS } from '../utils/uiStyles';
 import {
   canChangePiSupplier,
   formatCurrencyUsd,
+  formatDate,
   formatNumber,
   getNextPONumber,
+  isCustomerPiApproved,
 } from '../utils/calculations';
+import { computePoChangeDiff, isPoApprovalLocked } from '../utils/poChangeGuard';
 import { downloadSupplierPOPdf } from '../utils/poDocument';
 import { PrintPOModal } from './PrintPOModal';
 import { PrintPacketStickersModal } from './PrintPacketStickersModal';
@@ -38,7 +47,9 @@ export const SupplierPOView: React.FC = () => {
     state,
     currentUser,
     can,
+    approvalRequests,
     upsertSupplierPO,
+    requestPoChange,
     deleteSupplierPO,
     autoGenerateProcurementFromPI,
     notify,
@@ -67,6 +78,29 @@ export const SupplierPOView: React.FC = () => {
   const [ackModalPO, setAckModalPO] = useState<SupplierPO | null>(null);
   const [ackRef, setAckRef] = useState('');
   const [ackDate, setAckDate] = useState('2026-11-14');
+  const [poChangeDraft, setPoChangeDraft] = useState<{
+    existing: SupplierPO;
+    proposed: SupplierPO;
+  } | null>(null);
+  const [standalonePoChangeOpen, setStandalonePoChangeOpen] = useState(false);
+  const [standaloneTargetPo, setStandaloneTargetPo] = useState<SupplierPO | null>(null);
+  const [historyPoId, setHistoryPoId] = useState<string | null>(null);
+
+  const historyPo = useMemo(
+    () => (historyPoId ? state.supplierPOs.find((p) => p.id === historyPoId) || null : null),
+    [historyPoId, state.supplierPOs]
+  );
+
+  const poLatestRequestMap = useMemo(() => {
+    const map = new Map<string, (typeof approvalRequests)[number]>();
+    for (const req of approvalRequests) {
+      if (req.requestType !== 'PO_CHANGE') continue;
+      if (!map.has(req.documentId)) {
+        map.set(req.documentId, req);
+      }
+    }
+    return map;
+  }, [approvalRequests]);
 
   const allowSupplierChange = useMemo(
     () => canChangePiSupplier(currentUser.role),
@@ -96,10 +130,15 @@ export const SupplierPOView: React.FC = () => {
     return Array.from(map.values());
   }, [state.priceBook, state.supplierMasters]);
 
+  const approvedPIs = useMemo(
+    () => state.customerPIs.filter(isCustomerPiApproved),
+    [state.customerPIs]
+  );
+
   // Live preview of Rule 2 Supplier Grouping for the selected PI
   const piPreview = useMemo(() => {
     if (!selectedPiId) return null;
-    const pi = state.customerPIs.find((p) => p.id === selectedPiId);
+    const pi = approvedPIs.find((p) => p.id === selectedPiId);
     if (!pi) return null;
 
     const activePOsForPI = state.supplierPOs.filter(
@@ -129,7 +168,7 @@ export const SupplierPOView: React.FC = () => {
       coveredCount,
       groups: Array.from(groups.entries()).map(([sup, stats]) => ({ sup, ...stats })),
     };
-  }, [selectedPiId, state.customerPIs, state.supplierPOs, state.priceBook]);
+  }, [selectedPiId, approvedPIs, state.supplierPOs, state.priceBook]);
 
   const handleAutoGenerateGroupedPOs = () => {
     if (!selectedPiId) {
@@ -169,19 +208,29 @@ export const SupplierPOView: React.FC = () => {
       setSupplierContact(found.contact);
       setSupplierEmail(found.email);
     }
-    setLines((prev) =>
-      prev.map((l) => {
-        const pb = state.priceBook.find(
-          (p) => p.supplierName === name && p.productCode === l.productCode
-        );
-        if (!pb) return l;
-        return {
-          ...l,
-          unitPriceUsd: pb.netPoUnitPriceUsd,
-          lineTotalUsd: l.orderQty * pb.netPoUnitPriceUsd,
-        };
-      })
-    );
+    const editingPo = editingId
+      ? state.supplierPOs.find((p) => p.id === editingId)
+      : undefined;
+    const isLockedIssuedPo =
+      Boolean(editingPo) &&
+      ['Issued to Supplier', 'Supplier Confirmed', 'Partially Received', 'Fully Received', 'Closed'].includes(
+        editingPo!.status
+      );
+    if (!isLockedIssuedPo) {
+      setLines((prev) =>
+        prev.map((l) => {
+          const pb = state.priceBook.find(
+            (p) => p.supplierName === name && p.productCode === l.productCode
+          );
+          if (!pb) return l;
+          return {
+            ...l,
+            unitPriceUsd: pb.netPoUnitPriceUsd,
+            lineTotalUsd: l.orderQty * pb.netPoUnitPriceUsd,
+          };
+        })
+      );
+    }
   };
 
   const updateLine = (lineId: string, patch: Partial<SupplierPOLine>) => {
@@ -243,7 +292,7 @@ export const SupplierPOView: React.FC = () => {
       return;
     }
 
-    const linkedPi = state.customerPIs.find((p) => p.id === selectedPiId);
+    const linkedPi = approvedPIs.find((p) => p.id === selectedPiId);
     const existing = editingId ? state.supplierPOs.find((p) => p.id === editingId) : undefined;
     const isAmendment =
       existing &&
@@ -295,7 +344,19 @@ export const SupplierPOView: React.FC = () => {
       createdAt: existing?.createdAt || new Date().toISOString(),
     };
 
-    upsertSupplierPO(po);
+    if (existing && isPoApprovalLocked(existing)) {
+      const diff = computePoChangeDiff(existing, po);
+      if (diff.hasCommercialChanges) {
+        setPoChangeDraft({ existing, proposed: po });
+        return;
+      }
+    }
+
+    const saveRes = upsertSupplierPO(po);
+    if (!saveRes.ok) {
+      notify(saveRes.error || 'Could not save Supplier PO.', 'error');
+      return;
+    }
     notify(
       editingId
         ? `Updated PO ${po.poNumber}${isAmendment ? ' (Amendment Logged)' : ''}`
@@ -390,7 +451,7 @@ export const SupplierPOView: React.FC = () => {
         <div>
           <p className="font-mono-tabular font-bold text-[#9E1B32]">{r.poNumber}</p>
           <p className="text-[11px] text-[#64748B]">
-            {r.poDate} · PI: <span className="font-mono-tabular font-semibold">{r.piNumber}</span>
+            {formatDate(r.poDate)} · PI: <span className="font-mono-tabular font-semibold">{r.piNumber}</span>
           </p>
           {(r.amendments?.length || 0) > 0 && (
             <span className="text-[10px] font-semibold text-[#4F46E5]">
@@ -408,7 +469,7 @@ export const SupplierPOView: React.FC = () => {
         <div>
           <p className="font-semibold text-[#0F172A]">{r.supplierName}</p>
           <p className="text-[11px] text-[#64748B]">
-            {r.retailer} · {r.lines.length} SKU(s) · Due: {r.expectedDeliveryDate}
+            {r.retailer} · {r.lines.length} SKU(s) · Due: {formatDate(r.expectedDeliveryDate)}
           </p>
           {r.supplierConfirmRef && (
             <p className="text-[10px] text-[#047857] font-mono-tabular">
@@ -449,10 +510,28 @@ export const SupplierPOView: React.FC = () => {
       key: 'status',
       header: 'PO Workflow Status',
       sortValue: (r) => r.status,
-      render: (r) => (
-        <div className="space-y-1">
-          <StatusBadge label={r.status} tone={getToneForStatus(r.status)} />
-          <div className="flex flex-wrap gap-1.5">
+      render: (r) => {
+        const latestReq = poLatestRequestMap.get(r.id);
+        return (
+          <div className="space-y-1">
+            <StatusBadge label={r.status} tone={getToneForStatus(r.status)} />
+            {latestReq && (
+              <div>
+                <span
+                  className={`inline-block rounded border px-1.5 py-0.5 text-[9px] font-bold ${
+                    latestReq.status === 'Pending'
+                      ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]'
+                      : latestReq.status === 'Approved'
+                        ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#047857]'
+                        : 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
+                  }`}
+                  title={latestReq.decisionRemarks || latestReq.summary}
+                >
+                  PO Change: {latestReq.status}
+                </span>
+              </div>
+            )}
+            <div className="flex flex-wrap gap-1.5">
             {r.status === 'Draft' && (
               <button
                 type="button"
@@ -508,7 +587,8 @@ export const SupplierPOView: React.FC = () => {
             )}
           </div>
         </div>
-      ),
+        );
+      },
     },
     {
       key: 'actions',
@@ -545,11 +625,34 @@ export const SupplierPOView: React.FC = () => {
           </button>
           <button
             type="button"
+            onClick={() => setHistoryPoId(r.id)}
+            className="inline-flex items-center gap-1 rounded-md border border-[#CBD5E1] px-2 py-1 text-[11px] font-semibold text-[#334155] hover:bg-[#F1F5F9]"
+            title="View PO Change History Table"
+          >
+            <History className="h-3 w-3 text-[#1D4ED8]" />
+            <span>History</span>
+          </button>
+          <button
+            type="button"
             onClick={() => handleEditPO(r)}
             className="rounded-md border border-[#CBD5E1] px-2 py-1 text-[11px] font-semibold text-[#334155] hover:bg-[#F1F5F9]"
           >
             Edit
           </button>
+          {r.status !== 'Cancelled' && (
+            <button
+              type="button"
+              onClick={() => {
+                setStandaloneTargetPo(r);
+                setStandalonePoChangeOpen(true);
+              }}
+              className="inline-flex items-center gap-1 rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-2 py-1 text-[11px] font-semibold text-[#1D4ED8] hover:bg-[#DBEAFE]"
+              title="Request Price / Product Change for this PO (Super Admin approval)"
+            >
+              <ShieldCheck className="h-3 w-3" />
+              <span>Change</span>
+            </button>
+          )}
           {r.status !== 'Cancelled' && r.status !== 'Closed' && r.status !== 'GRN Completed' && (
             <button
               type="button"
@@ -645,8 +748,8 @@ export const SupplierPOView: React.FC = () => {
                             onChange={(e) => setSelectedPiId(e.target.value)}
                             className="h-10 sm:h-9 px-3 text-sm sm:text-xs font-semibold rounded-lg border border-[#10B981] bg-[#ECFDF5] text-[#065F46] w-full sm:w-auto sm:min-w-[280px] max-w-full"
                           >
-                            <option value="">-- Select Customer PI to Generate POs --</option>
-                            {state.customerPIs.map((pi) => (
+                            <option value="">-- Select Approved Customer PI to Generate POs --</option>
+                            {approvedPIs.map((pi) => (
                               <option key={pi.id} value={pi.id}>
                                 {pi.piNumber} · {pi.customerName} ({pi.retailer} · {pi.status} ·{' '}
                                 {pi.lines.length} SKUs)
@@ -727,10 +830,9 @@ export const SupplierPOView: React.FC = () => {
                             key: 'poDate',
                             label: 'PO Date',
                             render: () => (
-                              <input
-                                type="date"
+                              <DateInput
                                 value={poDate}
-                                onChange={(e) => setPoDate(e.target.value)}
+                                onChange={setPoDate}
                                 className={inputCls}
                               />
                             ),
@@ -792,10 +894,9 @@ export const SupplierPOView: React.FC = () => {
                             key: 'expectedDeliveryDate',
                             label: 'Expected Delivery Date',
                             render: () => (
-                              <input
-                                type="date"
+                              <DateInput
                                 value={expectedDeliveryDate}
-                                onChange={(e) => setExpectedDeliveryDate(e.target.value)}
+                                onChange={setExpectedDeliveryDate}
                                 className={inputCls}
                               />
                             ),
@@ -1029,20 +1130,39 @@ export const SupplierPOView: React.FC = () => {
                 stepNumber="02"
                 title="Supplier Purchase Orders Register"
                 subtitle="Print Official POs, track supplier acknowledgements, or generate 7-Point Thermal Packet Labels"
+                rightSlot={
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStandaloneTargetPo(null);
+                      setStandalonePoChangeOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-2.5 py-1 text-[11px] font-semibold text-[#1D4ED8] hover:bg-[#DBEAFE]"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    <span>Request PO Price / Product Change</span>
+                  </button>
+                }
               >
-                <DataTable
-                  tableId="supplier-pos"
-                  data={state.supplierPOs}
-                  columns={columns}
-                  rowKey={(r) => r.id}
-                  searchPlaceholder="Search PO number, PI number, supplier, retailer..."
-                  searchFilter={(r, q) =>
-                    [r.poNumber, r.piNumber, r.supplierName, r.retailer, r.status]
-                      .join(' ')
-                      .toLowerCase()
-                      .includes(q)
-                  }
-                />
+                <div className="space-y-3">
+                  <ModuleApprovalStatusStrip
+                    requestTypes={['PO_CHANGE']}
+                    title="Specific PO Change Request Status (Pending / Approved / Rejected)"
+                  />
+                  <DataTable
+                    tableId="supplier-pos"
+                    data={state.supplierPOs}
+                    columns={columns}
+                    rowKey={(r) => r.id}
+                    searchPlaceholder="Search PO number, PI number, supplier, retailer..."
+                    searchFilter={(r, q) =>
+                      [r.poNumber, r.piNumber, r.supplierName, r.retailer, r.status]
+                        .join(' ')
+                        .toLowerCase()
+                        .includes(q)
+                    }
+                  />
+                </div>
               </MintSection>
             ),
           },
@@ -1081,11 +1201,10 @@ export const SupplierPOView: React.FC = () => {
               </p>
               <div>
                 <label className={labelCls}>Acknowledgement Date</label>
-                <input
-                  type="date"
+                <DateInput
                   required
                   value={ackDate}
-                  onChange={(e) => setAckDate(e.target.value)}
+                  onChange={setAckDate}
                   className={inputCls}
                 />
               </div>
@@ -1118,6 +1237,45 @@ export const SupplierPOView: React.FC = () => {
           </form>
         </div>
       )}
+
+      <SpecificPoChangeRequestModal
+        open={Boolean(poChangeDraft) || standalonePoChangeOpen}
+        supplierPOs={state.supplierPOs}
+        artworks={state.artworks}
+        suppliers={state.supplierMasters}
+        grnStock={state.grnStock}
+        supplierBills={state.supplierBills}
+        initialPo={poChangeDraft?.existing || standaloneTargetPo || null}
+        initialProposedPo={poChangeDraft?.proposed || null}
+        onClose={() => {
+          setPoChangeDraft(null);
+          setStandalonePoChangeOpen(false);
+          setStandaloneTargetPo(null);
+        }}
+        onSubmitRequest={({ poId, proposedPo, reason }) => {
+          const res = requestPoChange({ poId, proposedPo, reason });
+          if (!res.ok) {
+            notify(res.error || 'Could not submit PO change request.', 'error');
+            return;
+          }
+          notify(
+            `PO change request for ${proposedPo.poNumber} sent to Super Admin. Existing PO remains unchanged until approved.`,
+            'warning'
+          );
+          if (poChangeDraft) {
+            resetForm();
+          }
+          setPoChangeDraft(null);
+          setStandalonePoChangeOpen(false);
+          setStandaloneTargetPo(null);
+        }}
+      />
+
+      <POHistoryModal
+        po={historyPo}
+        auditLogs={state.auditLogs}
+        onClose={() => setHistoryPoId(null)}
+      />
     </div>
   );
 };

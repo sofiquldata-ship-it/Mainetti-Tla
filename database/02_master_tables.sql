@@ -271,6 +271,69 @@ END
 GO
 
 -- ----------------------------------------------------------------------------
+-- 10B. PAYMENT TERM MASTER (Dropdown Master)
+-- ----------------------------------------------------------------------------
+IF OBJECT_ID(N'erp.Master_PaymentTerms', N'U') IS NULL
+BEGIN
+    CREATE TABLE erp.Master_PaymentTerms (
+        Id               NVARCHAR(64)  NOT NULL CONSTRAINT PK_Master_PaymentTerms PRIMARY KEY,
+        OptionCode       NVARCHAR(40)  NOT NULL,
+        TermName         NVARCHAR(200) NOT NULL,
+        DefaultHsCode    NVARCHAR(50)  NULL,
+        Description      NVARCHAR(350) NULL,
+        Status           NVARCHAR(20)  NOT NULL DEFAULT N'Active'
+                         CONSTRAINT CK_Master_PaymentTerms_Status CHECK (Status IN (N'Active', N'Inactive')),
+        IsDemo           BIT           NOT NULL DEFAULT 0,
+        CreatedAt        DATETIME2     NOT NULL DEFAULT SYSUTCDATETIME(),
+        UpdatedAt        DATETIME2     NOT NULL DEFAULT SYSUTCDATETIME()
+    );
+    CREATE UNIQUE INDEX UX_Master_PaymentTerms_Code ON erp.Master_PaymentTerms(OptionCode);
+END
+GO
+
+-- ----------------------------------------------------------------------------
+-- 10C. SHIPPING TERM MASTER (Dropdown Master)
+-- ----------------------------------------------------------------------------
+IF OBJECT_ID(N'erp.Master_ShippingTerms', N'U') IS NULL
+BEGIN
+    CREATE TABLE erp.Master_ShippingTerms (
+        Id               NVARCHAR(64)  NOT NULL CONSTRAINT PK_Master_ShippingTerms PRIMARY KEY,
+        OptionCode       NVARCHAR(40)  NOT NULL,
+        TermName         NVARCHAR(100) NOT NULL,
+        DefaultHsCode    NVARCHAR(50)  NULL,
+        Description      NVARCHAR(350) NULL,
+        Status           NVARCHAR(20)  NOT NULL DEFAULT N'Active'
+                         CONSTRAINT CK_Master_ShippingTerms_Status CHECK (Status IN (N'Active', N'Inactive')),
+        IsDemo           BIT           NOT NULL DEFAULT 0,
+        CreatedAt        DATETIME2     NOT NULL DEFAULT SYSUTCDATETIME(),
+        UpdatedAt        DATETIME2     NOT NULL DEFAULT SYSUTCDATETIME()
+    );
+    CREATE UNIQUE INDEX UX_Master_ShippingTerms_Code ON erp.Master_ShippingTerms(OptionCode);
+END
+GO
+
+-- ----------------------------------------------------------------------------
+-- 10D. SHIPPING MODE MASTER (Dropdown Master)
+-- ----------------------------------------------------------------------------
+IF OBJECT_ID(N'erp.Master_ShippingModes', N'U') IS NULL
+BEGIN
+    CREATE TABLE erp.Master_ShippingModes (
+        Id               NVARCHAR(64)  NOT NULL CONSTRAINT PK_Master_ShippingModes PRIMARY KEY,
+        OptionCode       NVARCHAR(40)  NOT NULL,
+        ModeName         NVARCHAR(100) NOT NULL,
+        DefaultHsCode    NVARCHAR(50)  NULL,
+        Description      NVARCHAR(350) NULL,
+        Status           NVARCHAR(20)  NOT NULL DEFAULT N'Active'
+                         CONSTRAINT CK_Master_ShippingModes_Status CHECK (Status IN (N'Active', N'Inactive')),
+        IsDemo           BIT           NOT NULL DEFAULT 0,
+        CreatedAt        DATETIME2     NOT NULL DEFAULT SYSUTCDATETIME(),
+        UpdatedAt        DATETIME2     NOT NULL DEFAULT SYSUTCDATETIME()
+    );
+    CREATE UNIQUE INDEX UX_Master_ShippingModes_Code ON erp.Master_ShippingModes(OptionCode);
+END
+GO
+
+-- ----------------------------------------------------------------------------
 -- 11. PRODUCT, ARTWORK & TECHNICAL SPECIFICATION MASTER
 -- ----------------------------------------------------------------------------
 IF OBJECT_ID(N'erp.Master_ProductsArtworks', N'U') IS NULL

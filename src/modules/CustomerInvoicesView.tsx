@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { DateInput } from '../components/ui/DateInput';
 import {
   CheckCircle2,
   Download,
@@ -16,16 +17,30 @@ import { Modal } from '../components/ui/Modal';
 import { StatusBadge, getToneForStatus } from '../components/ui/StatusBadge';
 import { useErp } from '../context/ErpContext';
 import { CustomerInvoice, CustomerReceipt } from '../types/erp';
+import { MAINETTI_COMPANY_LOGO_PATH } from '../utils/companyLogo';
 import { FORM_INPUT_CLS, FORM_LABEL_CLS } from '../utils/uiStyles';
 import {
   computeCustomerReceivablesSummary,
   formatCurrencyBdt,
   formatCurrencyUsd,
+  formatDate,
   formatNumber,
   getNextCustomerInvoiceNumber,
   getNextCustomerReceiptNumber,
+  isCustomerPiApproved,
 } from '../utils/calculations';
 import { exportGenericReportToExcel } from '../utils/excel';
+import { getTodayIsoDate } from '../utils/challanCollectionPlan';
+
+function addDaysToIso(isoDate: string, days: number): string {
+  const dt = new Date(`${isoDate}T00:00:00`);
+  if (Number.isNaN(dt.getTime())) return isoDate;
+  dt.setDate(dt.getDate() + days);
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
 
 type ArTab = 'invoices' | 'collections' | 'aging';
 
@@ -41,19 +56,17 @@ export const CustomerInvoicesView: React.FC = () => {
   } = useErp();
 
   const [tab, setTab] = useState<ArTab>('invoices');
+  const todayIso = useMemo(() => getTodayIsoDate(), []);
 
-  // Issue Invoice state
+  // Issue Invoice state (Approved PIs only)
   const eligiblePIs = useMemo(
-    () =>
-      state.customerPIs.filter(
-        (pi) => pi.status !== 'Draft' && pi.status !== 'Rejected' && pi.status !== 'Cancelled'
-      ),
+    () => state.customerPIs.filter(isCustomerPiApproved),
     [state.customerPIs]
   );
   const [selectedPiId, setSelectedPiId] = useState<string>(eligiblePIs[0]?.id || '');
   const [selectedChallanId, setSelectedChallanId] = useState<string>('');
-  const [invoiceDate, setInvoiceDate] = useState('2026-11-14');
-  const [dueDate, setDueDate] = useState('2026-12-14');
+  const [invoiceDate, setInvoiceDate] = useState(() => getTodayIsoDate());
+  const [dueDate, setDueDate] = useState(() => addDaysToIso(getTodayIsoDate(), 30));
   const [vatTaxPct, setVatTaxPct] = useState('0');
   const [invoiceRemarks, setInvoiceRemarks] = useState('');
   const [lineQtys, setLineQtys] = useState<Record<string, number>>({});
@@ -67,10 +80,29 @@ export const CustomerInvoicesView: React.FC = () => {
   const piChallans = useMemo(
     () =>
       selectedPI
-        ? state.deliveryChallans.filter((c) => c.piId === selectedPI.id || c.piNumber === selectedPI.piNumber)
+        ? state.deliveryChallans.filter(
+            (c) =>
+              c.podStatus !== 'Draft' &&
+              (c.piId === selectedPI.id || c.piNumber === selectedPI.piNumber)
+          )
         : [],
     [selectedPI, state.deliveryChallans]
   );
+
+  const podReadyChallans = useMemo(() => {
+    const invoicedChallanIds = new Set(
+      state.customerInvoices
+        .filter((inv) => inv.status !== 'Cancelled' && inv.challanId)
+        .map((inv) => inv.challanId as string)
+    );
+    const approvedPiIds = new Set(eligiblePIs.map((p) => p.id));
+    return state.deliveryChallans.filter(
+      (c) =>
+        c.podStatus === 'Delivered (POD Confirmed)' &&
+        !invoicedChallanIds.has(c.id) &&
+        approvedPiIds.has(c.piId)
+    );
+  }, [state.deliveryChallans, state.customerInvoices, eligiblePIs]);
 
   const previouslyInvoicedByLine = useMemo(() => {
     const map = new Map<string, number>();
@@ -130,7 +162,7 @@ export const CustomerInvoicesView: React.FC = () => {
   const [recCustomer, setRecCustomer] = useState<string>(
     openInvoices[0]?.customerName || customerChoices[0] || ''
   );
-  const [recDate, setRecDate] = useState('2026-11-14');
+  const [recDate, setRecDate] = useState(() => getTodayIsoDate());
   const [recMethod, setRecMethod] = useState<CustomerReceipt['paymentMethod']>('LC Realization');
   const [recBankRef, setRecBankRef] = useState('');
   const [recAmountUsd, setRecAmountUsd] = useState<number>(0);
@@ -162,9 +194,9 @@ export const CustomerInvoicesView: React.FC = () => {
       computeCustomerReceivablesSummary(
         state.customerInvoices,
         state.customerReceipts,
-        '2026-11-14'
+        todayIso
       ),
-    [state.customerInvoices, state.customerReceipts]
+    [state.customerInvoices, state.customerReceipts, todayIso]
   );
 
   const kpis = useMemo(() => {
@@ -173,10 +205,10 @@ export const CustomerInvoicesView: React.FC = () => {
     const totalCollectedUsd = activeInvs.reduce((s, i) => s + (i.collectedAmountUsd || 0), 0);
     const outstandingUsd = Math.max(0, totalInvoicedUsd - totalCollectedUsd);
     const overdueCount = activeInvs.filter(
-      (i) => i.status === 'Overdue' || (i.status !== 'Paid' && i.dueDate < '2026-11-14')
+      (i) => i.status === 'Overdue' || (i.status !== 'Paid' && i.dueDate < todayIso)
     ).length;
     return { totalInvoicedUsd, totalCollectedUsd, outstandingUsd, overdueCount };
-  }, [state.customerInvoices]);
+  }, [state.customerInvoices, todayIso]);
 
   const nextInvoiceNo = useMemo(
     () =>
@@ -296,7 +328,7 @@ export const CustomerInvoicesView: React.FC = () => {
         <div>
           <p className="font-semibold text-[#0F172A]">{r.customerName}</p>
           <p className="text-[11px] text-[#64748B]">
-            Inv: {r.invoiceDate} · Due: {r.dueDate}
+            Inv: {formatDate(r.invoiceDate)} · Due: {formatDate(r.dueDate)}
           </p>
         </div>
       ),
@@ -389,7 +421,7 @@ export const CustomerInvoicesView: React.FC = () => {
       render: (r) => (
         <div>
           <p className="font-mono-tabular font-bold text-[#9E1B32]">{r.receiptNumber}</p>
-          <p className="text-[11px] text-[#64748B]">{r.receiptDate}</p>
+          <p className="text-[11px] text-[#64748B]">{formatDate(r.receiptDate)}</p>
         </div>
       ),
     },
@@ -479,10 +511,10 @@ export const CustomerInvoicesView: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-[#0F172A] tracking-tight">
-            Commercial Customer Invoices & Collections (Accounts Receivable)
+            Commercial Invoices &amp; Collections
           </h1>
           <p className="text-xs text-[#64748B]">
-            Issue commercial invoices against Customer PIs / Delivery Challans and track LC, TT, and BEFTN partial or full realizations
+            Issue commercial invoices from approved PIs &amp; received challans, and track LC, TT &amp; BEFTN collections.
           </p>
         </div>
         <button
@@ -497,8 +529,8 @@ export const CustomerInvoicesView: React.FC = () => {
                 'Challan #': i.challanNo || '—',
                 Customer: i.customerName,
                 Retailer: i.retailer,
-                'Invoice Date': i.invoiceDate,
-                'Due Date': i.dueDate,
+                'Invoice Date': formatDate(i.invoiceDate, ''),
+                'Due Date': formatDate(i.dueDate, ''),
                 'Subtotal (USD)': i.subtotalUsd,
                 'VAT/Tax (USD)': i.vatTaxUsd,
                 'Net Receivable (USD)': i.netReceivableUsd,
@@ -614,6 +646,30 @@ export const CustomerInvoicesView: React.FC = () => {
                   subtitle="Supports partial or full PI invoicing; blocks over-invoicing above PI ordered quantity"
                 >
                   <form onSubmit={handleIssueInvoice} className="space-y-2">
+                    {podReadyChallans.length > 0 && (
+                      <div className="rounded-lg border border-[#A7F3D0] bg-[#ECFDF5] px-3 py-2 flex flex-wrap items-center gap-2">
+                        <span className="text-[11px] font-bold text-[#065F46]">
+                          POD-Confirmed Challans Ready ({podReadyChallans.length}):
+                        </span>
+                        {podReadyChallans.slice(0, 6).map((ch) => (
+                          <button
+                            key={ch.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedPiId(ch.piId);
+                              setSelectedChallanId(ch.id);
+                            }}
+                            className={`rounded-md border px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                              selectedChallanId === ch.id
+                                ? 'border-[#065F46] bg-[#065F46] text-white'
+                                : 'border-[#6EE7B7] bg-white text-[#065F46] hover:bg-[#D1FAE5]'
+                            }`}
+                          >
+                            {ch.challanNo} · {ch.customerName}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                     <ArrangeableFieldGrid
                       layoutId="customer-invoices:invoice-form"
                       gridClassName="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3"
@@ -654,7 +710,11 @@ export const CustomerInvoicesView: React.FC = () => {
                               <option value="">All Un-Invoiced PI Balance</option>
                               {piChallans.map((c) => (
                                 <option key={c.id} value={c.id}>
-                                  {c.challanNo} ({formatNumber(c.totalDispatchQty)} Pcs)
+                                  {c.challanNo} ({formatNumber(c.totalDispatchQty)} Pcs ·{' '}
+                                  {c.podStatus === 'Delivered (POD Confirmed)'
+                                    ? 'POD Received'
+                                    : c.podStatus}
+                                  )
                                 </option>
                               ))}
                             </select>
@@ -666,16 +726,14 @@ export const CustomerInvoicesView: React.FC = () => {
                           labelClassName: labelCls,
                           render: () => (
                             <div className="grid grid-cols-2 gap-1.5">
-                              <input
-                                type="date"
+                              <DateInput
                                 value={invoiceDate}
-                                onChange={(e) => setInvoiceDate(e.target.value)}
+                                onChange={setInvoiceDate}
                                 className={inputCls}
                               />
-                              <input
-                                type="date"
+                              <DateInput
                                 value={dueDate}
-                                onChange={(e) => setDueDate(e.target.value)}
+                                onChange={setDueDate}
                                 className={inputCls}
                               />
                             </div>
@@ -849,10 +907,9 @@ export const CustomerInvoicesView: React.FC = () => {
                           labelClassName: labelCls,
                           render: () => (
                             <div className="grid grid-cols-2 gap-1.5">
-                              <input
-                                type="date"
+                              <DateInput
                                 value={recDate}
-                                onChange={(e) => setRecDate(e.target.value)}
+                                onChange={setRecDate}
                                 className={inputCls}
                               />
                               <select
@@ -937,7 +994,7 @@ export const CustomerInvoicesView: React.FC = () => {
                                     <p className="font-bold text-[#9E1B32]">{inv.invoiceNumber}</p>
                                     <p className="text-[11px] text-[#64748B]">{inv.piNumber}</p>
                                   </td>
-                                  <td className="px-3 py-2 font-mono-tabular">{inv.dueDate}</td>
+                                  <td className="px-3 py-2 font-mono-tabular">{formatDate(inv.dueDate)}</td>
                                   <td className="px-3 py-2 text-right font-mono-tabular">
                                     {formatCurrencyUsd(inv.netReceivableUsd)}
                                   </td>
@@ -1110,8 +1167,17 @@ export const CustomerInvoicesView: React.FC = () => {
       >
         {printInvoice && (
           <div className="space-y-2 text-xs text-[#0F172A]">
-            <div className="border-b-2 border-[#9E1B32] pb-3 flex justify-between">
-              <div>
+            <div className="border-b-2 border-[#9E1B32] pb-3 flex justify-between items-start gap-3">
+              <div className="space-y-1">
+                <img
+                  src={state.settings.companyLogoDataUri || MAINETTI_COMPANY_LOGO_PATH}
+                  alt={state.settings.companyName}
+                  className={
+                    state.settings.companyLogoDataUri
+                      ? 'h-10 max-w-[220px] w-auto object-contain object-left select-none'
+                      : 'h-10 w-auto object-contain -ml-2 select-none'
+                  }
+                />
                 <h2 className="font-bold text-base text-[#9E1B32]">{state.settings.companyName}</h2>
                 <p>{state.settings.companyAddress}</p>
                 <p>BIN: {state.settings.binNo} | TIN: {state.settings.tinNo}</p>
@@ -1120,7 +1186,7 @@ export const CustomerInvoicesView: React.FC = () => {
                 <p className="font-bold text-sm">COMMERCIAL INVOICE</p>
                 <p className="font-mono-tabular font-bold">{printInvoice.invoiceNumber}</p>
                 <p>PI Ref: {printInvoice.piNumber}</p>
-                <p>Date: {printInvoice.invoiceDate} · Due: {printInvoice.dueDate}</p>
+                <p>Date: {formatDate(printInvoice.invoiceDate)} · Due: {formatDate(printInvoice.dueDate)}</p>
               </div>
             </div>
             <div className="bg-[#FAFAFA] p-3 rounded border border-[#E5E7EB] flex justify-between">
@@ -1157,7 +1223,18 @@ export const CustomerInvoicesView: React.FC = () => {
                 ))}
               </tbody>
             </table>
-            <div className="flex justify-end">
+            <div className="flex flex-wrap justify-between items-end gap-4 pt-2 border-t border-[#E2E8F0]">
+              <div className="text-[11px] text-[#475569] space-y-0.5">
+                <p className="font-bold text-[#0F172A] uppercase text-[10px]">
+                  Beneficiary Bank Details
+                </p>
+                <p>
+                  {state.settings.bankName} — {state.settings.bankBranch}
+                </p>
+                <p className="font-mono-tabular">
+                  A/C: {state.settings.bankAccountNo} · SWIFT: {state.settings.bankSwift}
+                </p>
+              </div>
               <div className="w-64 space-y-1 font-mono-tabular">
                 <div className="flex justify-between">
                   <span className="font-sans">Subtotal:</span>
@@ -1175,6 +1252,14 @@ export const CustomerInvoicesView: React.FC = () => {
                   <span className="font-sans">Collected:</span>
                   <strong>{formatCurrencyUsd(printInvoice.collectedAmountUsd)}</strong>
                 </div>
+              </div>
+            </div>
+            <div className="pt-8 flex justify-end">
+              <div className="w-56 text-center border-t border-[#64748B] pt-1 text-[11px]">
+                <p className="font-bold text-[#0F172A]">
+                  {state.settings.authorizedSignatory || 'Authorised Signatory'}
+                </p>
+                <p className="text-[#64748B]">For {state.settings.companyName}</p>
               </div>
             </div>
           </div>

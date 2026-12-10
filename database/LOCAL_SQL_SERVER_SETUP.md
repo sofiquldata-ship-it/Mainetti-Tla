@@ -26,7 +26,7 @@ This guide explains how to run the **Mainetti TLA Bangladesh Operations ERP** on
 ## 3. Run the 5 Modular SQL Scripts in SSMS (In Exact Order)
 Open each file from the `/database/` folder in SSMS and press **F5 (Execute)**:
 
-1. `database/01_create_database_and_schema.sql` — Creates database `MainettiTlaErp` and schema `erp`.
+1. `database/01_create_database_and_schema.sql` — Creates database `MainettiTlaErp` at `E:\MY_APP_2026\Mainetti Tla App\Database\` (`MainettiTlaErp.mdf` & `MainettiTlaErp_log.ldf`) and schema `erp`. (If SSMS shows `Access is denied`, right-click the `Database` folder -> Properties -> Security -> grant Full Control/Modify to `NT SERVICE\MSSQL$SQLEXPRESS`.)
 2. `database/02_master_tables.sql` — Creates **12 dedicated Master Data tables** (`erp.Master_*`):
    - `erp.Master_Customers`
    - `erp.Master_Retailers`

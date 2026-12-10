@@ -14,15 +14,20 @@ const OPTION_CATEGORIES: ProductOptionCategory[] = [
   'Mushak Product Type',
   'Unit of Measure',
   'Material / Substrate',
+  'Payment Term',
+  'Shipping Term',
+  'Shipping Mode',
 ];
 
-export const ProductOptionsPanel: React.FC = () => {
+export const ProductOptionsPanel: React.FC<{ defaultCategory?: ProductOptionCategory }> = ({
+  defaultCategory = 'Label / Product Type',
+}) => {
   const { state, can, notify, upsertProductOption, deleteProductOption } = useErp();
 
   const [editingOptId, setEditingOptId] = useState<string | null>(null);
-  const [optCategoryFilter, setOptCategoryFilter] = useState<'ALL' | ProductOptionCategory>('ALL');
+  const [optCategoryFilter, setOptCategoryFilter] = useState<'ALL' | ProductOptionCategory>(defaultCategory);
   const [optForm, setOptForm] = useState<Omit<ProductOptionMaster, 'id' | 'code'>>({
-    category: 'Label / Product Type',
+    category: defaultCategory,
     name: '',
     defaultHsCode: '',
     description: '',

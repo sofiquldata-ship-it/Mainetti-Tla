@@ -354,6 +354,33 @@ BEGIN
         WHEN NOT MATCHED THEN INSERT (Id, OptionCode, MaterialName, DefaultHsCode, Description, Status, IsDemo)
             VALUES (@Id, @Code, @Name, @DefaultHsCode, @Description, @Status, @IsDemo);
     END
+    ELSE IF @Category = N'Payment Term'
+    BEGIN
+        MERGE erp.Master_PaymentTerms AS t
+        USING (SELECT @Id AS Id) AS s ON t.Id = s.Id
+        WHEN MATCHED THEN UPDATE SET OptionCode = @Code, TermName = @Name, DefaultHsCode = @DefaultHsCode,
+            Description = @Description, Status = @Status, IsDemo = @IsDemo, UpdatedAt = SYSUTCDATETIME()
+        WHEN NOT MATCHED THEN INSERT (Id, OptionCode, TermName, DefaultHsCode, Description, Status, IsDemo)
+            VALUES (@Id, @Code, @Name, @DefaultHsCode, @Description, @Status, @IsDemo);
+    END
+    ELSE IF @Category = N'Shipping Term'
+    BEGIN
+        MERGE erp.Master_ShippingTerms AS t
+        USING (SELECT @Id AS Id) AS s ON t.Id = s.Id
+        WHEN MATCHED THEN UPDATE SET OptionCode = @Code, TermName = @Name, DefaultHsCode = @DefaultHsCode,
+            Description = @Description, Status = @Status, IsDemo = @IsDemo, UpdatedAt = SYSUTCDATETIME()
+        WHEN NOT MATCHED THEN INSERT (Id, OptionCode, TermName, DefaultHsCode, Description, Status, IsDemo)
+            VALUES (@Id, @Code, @Name, @DefaultHsCode, @Description, @Status, @IsDemo);
+    END
+    ELSE IF @Category = N'Shipping Mode'
+    BEGIN
+        MERGE erp.Master_ShippingModes AS t
+        USING (SELECT @Id AS Id) AS s ON t.Id = s.Id
+        WHEN MATCHED THEN UPDATE SET OptionCode = @Code, ModeName = @Name, DefaultHsCode = @DefaultHsCode,
+            Description = @Description, Status = @Status, IsDemo = @IsDemo, UpdatedAt = SYSUTCDATETIME()
+        WHEN NOT MATCHED THEN INSERT (Id, OptionCode, ModeName, DefaultHsCode, Description, Status, IsDemo)
+            VALUES (@Id, @Code, @Name, @DefaultHsCode, @Description, @Status, @IsDemo);
+    END
     ELSE
     BEGIN
         THROW 50001, 'Unsupported ProductOption Category supplied.', 1;
@@ -371,6 +398,9 @@ BEGIN
     DELETE FROM erp.Master_MushakProductTypes   WHERE Id = @Id;
     DELETE FROM erp.Master_UnitsOfMeasure       WHERE Id = @Id;
     DELETE FROM erp.Master_MaterialsSubstrates  WHERE Id = @Id;
+    DELETE FROM erp.Master_PaymentTerms         WHERE Id = @Id;
+    DELETE FROM erp.Master_ShippingTerms        WHERE Id = @Id;
+    DELETE FROM erp.Master_ShippingModes        WHERE Id = @Id;
 END
 GO
 
@@ -641,10 +671,14 @@ CREATE OR ALTER PROCEDURE erp.usp_Sys_UpsertCompanySettings
     @InvoicePrefix       NVARCHAR(40)  = NULL,
     @ReceiptPrefix       NVARCHAR(40)  = NULL,
     @FinancialYear       NVARCHAR(20)  = N'2026',
-    @ActiveUserId        NVARCHAR(64)  = N'usr-1'
+    @ActiveUserId        NVARCHAR(64)  = N'usr-1',
+    @ExtendedConfigJson  NVARCHAR(MAX) = NULL
 AS
 BEGIN
     SET NOCOUNT ON;
+    IF COL_LENGTH(N'erp.Sys_CompanySettings', N'ExtendedConfigJson') IS NULL
+        ALTER TABLE erp.Sys_CompanySettings ADD ExtendedConfigJson NVARCHAR(MAX) NULL;
+
     MERGE erp.Sys_CompanySettings AS target
     USING (SELECT N'DEFAULT' AS SettingKey) AS src
     ON target.SettingKey = src.SettingKey
@@ -676,18 +710,19 @@ BEGIN
             ReceiptPrefix       = @ReceiptPrefix,
             FinancialYear       = @FinancialYear,
             ActiveUserId        = @ActiveUserId,
+            ExtendedConfigJson  = COALESCE(@ExtendedConfigJson, target.ExtendedConfigJson),
             UpdatedAtUtc        = SYSUTCDATETIME()
     WHEN NOT MATCHED THEN
         INSERT (SettingKey, CompanyName, CompanyAddress, DhamraiStoreAddress, BinNo, TinNo,
                 CompanyLogoDataUri, DefaultUsdToBdtRate, DefaultVatRatePct, DefaultTdsRatePct,
                 DefaultVdsRatePct, CostingMethod, BankName, BankBranch, BankAccountNo, BankSwift,
                 PiPrefix, PoPrefix, GrnPrefix, ChallanPrefix, GatePassPrefix, BillPrefix,
-                PaymentPrefix, InvoicePrefix, ReceiptPrefix, FinancialYear, ActiveUserId)
+                PaymentPrefix, InvoicePrefix, ReceiptPrefix, FinancialYear, ActiveUserId, ExtendedConfigJson)
         VALUES (N'DEFAULT', @CompanyName, @CompanyAddress, @DhamraiStoreAddress, @BinNo, @TinNo,
                 @CompanyLogoDataUri, @DefaultUsdToBdtRate, @DefaultVatRatePct, @DefaultTdsRatePct,
                 @DefaultVdsRatePct, @CostingMethod, @BankName, @BankBranch, @BankAccountNo, @BankSwift,
                 @PiPrefix, @PoPrefix, @GrnPrefix, @ChallanPrefix, @GatePassPrefix, @BillPrefix,
-                @PaymentPrefix, @InvoicePrefix, @ReceiptPrefix, @FinancialYear, @ActiveUserId);
+                @PaymentPrefix, @InvoicePrefix, @ReceiptPrefix, @FinancialYear, @ActiveUserId, @ExtendedConfigJson);
 END
 GO
 

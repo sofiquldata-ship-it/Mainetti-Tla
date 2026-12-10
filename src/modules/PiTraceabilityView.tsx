@@ -21,7 +21,13 @@ import { Modal } from '../components/ui/Modal';
 import { StatusBadge, getToneForStatus } from '../components/ui/StatusBadge';
 import { useErp } from '../context/ErpContext';
 import { ModuleKey } from '../types/erp';
-import { formatCurrencyBdt, formatCurrencyUsd, formatNumber } from '../utils/calculations';
+import {
+  formatCurrencyBdt,
+  formatCurrencyUsd,
+  formatDate,
+  formatNumber,
+  isCustomerPiApproved,
+} from '../utils/calculations';
 import { FILTER_CONTROL_CLS } from '../utils/uiStyles';
 
 interface PiTraceabilityViewProps {
@@ -39,13 +45,17 @@ interface InspectedRecord {
 
 export const PiTraceabilityView: React.FC<PiTraceabilityViewProps> = ({ onNavigate }) => {
   const { state, stockLedger, notifications } = useErp();
-  const [selectedPiId, setSelectedPiId] = useState<string>(state.customerPIs[0]?.id || '');
+  const approvedPIs = useMemo(
+    () => state.customerPIs.filter(isCustomerPiApproved),
+    [state.customerPIs]
+  );
+  const [selectedPiId, setSelectedPiId] = useState<string>(approvedPIs[0]?.id || '');
   const [alertTab, setAlertTab] = useState<'All' | 'Procurement' | 'Store' | 'Finance' | 'Delivery'>('All');
   const [inspected, setInspected] = useState<InspectedRecord | null>(null);
 
   const selectedPi = useMemo(
-    () => state.customerPIs.find((p) => p.id === selectedPiId) || state.customerPIs[0],
-    [state.customerPIs, selectedPiId]
+    () => approvedPIs.find((p) => p.id === selectedPiId) || approvedPIs[0],
+    [approvedPIs, selectedPiId]
   );
 
   const trace = useMemo(() => {
@@ -252,11 +262,15 @@ export const PiTraceabilityView: React.FC<PiTraceabilityViewProps> = ({ onNaviga
               onChange={(e) => setSelectedPiId(e.target.value)}
               className={`${FILTER_CONTROL_CLS} font-semibold`}
             >
-              {state.customerPIs.map((pi) => (
-                <option key={pi.id} value={pi.id}>
-                  {pi.piNumber} — {pi.customerName} ({pi.retailer})
-                </option>
-              ))}
+              {approvedPIs.length === 0 ? (
+                <option value="">-- No Approved PIs Available --</option>
+              ) : (
+                approvedPIs.map((pi) => (
+                  <option key={pi.id} value={pi.id}>
+                    {pi.piNumber} — {pi.customerName} ({pi.retailer})
+                  </option>
+                ))
+              )}
             </select>
           </div>
         </div>
@@ -403,7 +417,7 @@ export const PiTraceabilityView: React.FC<PiTraceabilityViewProps> = ({ onNaviga
                 </div>
                 <p className="text-xs font-semibold text-[#0F172A]">{selectedPi.piNumber}</p>
                 <p className="text-[11px] text-[#64748B]">
-                  Ref: {selectedPi.customerOrderRef} · Due {selectedPi.estCompletionDate}
+                  Ref: {selectedPi.customerOrderRef} · Due {formatDate(selectedPi.estCompletionDate)}
                 </p>
                 <div className="pt-1 border-t border-[#F1F5F9] space-y-1">
                   {trace.prs.length === 0 ? (
@@ -479,7 +493,7 @@ export const PiTraceabilityView: React.FC<PiTraceabilityViewProps> = ({ onNaviga
                               { label: 'PO Number', value: po.poNumber },
                               { label: 'PI Reference', value: po.piNumber },
                               { label: 'Supplier', value: po.supplierName },
-                              { label: 'PO Date / Expected', value: `${po.poDate} / ${po.expectedDeliveryDate}` },
+                              { label: 'PO Date / Expected', value: `${formatDate(po.poDate)} / ${formatDate(po.expectedDeliveryDate)}` },
                               { label: 'Total Qty / USD', value: `${formatNumber(po.totalQty)} Pcs / ${formatCurrencyUsd(po.totalAmountUsd)}` },
                               { label: 'Status', value: po.status },
                             ],
@@ -543,7 +557,7 @@ export const PiTraceabilityView: React.FC<PiTraceabilityViewProps> = ({ onNaviga
                               { label: 'GRN Number', value: g.grnNumber },
                               { label: 'PO Reference', value: g.poNumber },
                               { label: 'Supplier Challan', value: g.supplierChallanNo },
-                              { label: 'Receive Date', value: g.receiveDate },
+                              { label: 'Receive Date', value: formatDate(g.receiveDate) },
                               { label: 'Verification', value: g.verificationStatus || 'Verified & Posted' },
                               { label: 'Accepted / Rejected', value: `${formatNumber(g.totalAcceptedQty)} / ${formatNumber(g.totalRejectedQty)} Pcs` },
                             ],
@@ -560,7 +574,7 @@ export const PiTraceabilityView: React.FC<PiTraceabilityViewProps> = ({ onNaviga
                       >
                         <div className="flex items-center justify-between">
                           <span className="font-mono-tabular font-bold text-[#065F46]">{g.grnNumber}</span>
-                          <span className="font-mono-tabular text-[#047857]">{g.receiveDate}</span>
+                          <span className="font-mono-tabular text-[#047857]">{formatDate(g.receiveDate)}</span>
                         </div>
                         <p className="text-[#065F46] mt-0.5">
                           Acc: {formatNumber(g.totalAcceptedQty)} · {g.verificationStatus || 'Verified'}
@@ -602,7 +616,7 @@ export const PiTraceabilityView: React.FC<PiTraceabilityViewProps> = ({ onNaviga
                           targetModule: 'delivery-challan',
                           rows: [
                             { label: 'Challan / Gate Pass', value: `${c.challanNo} / ${c.gatePassNo || '-'}` },
-                            { label: 'Delivery Date / Van', value: `${c.deliveryDate} · ${c.vehicleNo}` },
+                            { label: 'Delivery Date / Van', value: `${formatDate(c.deliveryDate)} · ${c.vehicleNo}` },
                             { label: 'Dispatch Qty', value: `${formatNumber(c.totalDispatchQty)} Pcs` },
                             { label: 'POD Status', value: c.podStatus || 'Dispatched' },
                             {
@@ -700,7 +714,7 @@ export const PiTraceabilityView: React.FC<PiTraceabilityViewProps> = ({ onNaviga
                             rows: [
                               { label: 'Invoice #', value: inv.invoiceNumber },
                               { label: 'Linked PI / Challan', value: `${inv.piNumber}${inv.challanNo ? ` / ${inv.challanNo}` : ''}` },
-                              { label: 'Invoice / Due Date', value: `${inv.invoiceDate} / ${inv.dueDate}` },
+                              { label: 'Invoice / Due Date', value: `${formatDate(inv.invoiceDate)} / ${formatDate(inv.dueDate)}` },
                               { label: 'Net Receivable', value: formatCurrencyUsd(inv.netReceivableUsd) },
                               { label: 'Collected', value: formatCurrencyUsd(inv.collectedAmountUsd) },
                               { label: 'Status', value: inv.status },
@@ -737,7 +751,7 @@ export const PiTraceabilityView: React.FC<PiTraceabilityViewProps> = ({ onNaviga
                             rows: [
                               { label: 'Receipt #', value: rec.receiptNumber },
                               { label: 'Method / Ref', value: `${rec.paymentMethod} / ${rec.bankReference}` },
-                              { label: 'Received Date', value: rec.receiptDate },
+                              { label: 'Received Date', value: formatDate(rec.receiptDate) },
                               { label: 'Received Amount', value: formatCurrencyUsd(rec.receivedAmountUsd) },
                               { label: 'Status', value: rec.status },
                             ],
@@ -893,7 +907,7 @@ export const PiTraceabilityView: React.FC<PiTraceabilityViewProps> = ({ onNaviga
                             >
                               <div className="flex items-center gap-3 min-w-0">
                                 <span className="font-mono-tabular text-[11px] font-semibold text-[#64748B] w-24 shrink-0">
-                                  {ev.date}
+                                  {formatDate(ev.date)}
                                 </span>
                                 <span className="px-2 py-0.5 rounded bg-[#F9EBEE] text-[#881337] font-semibold text-[11px] whitespace-nowrap">
                                   {ev.stage}

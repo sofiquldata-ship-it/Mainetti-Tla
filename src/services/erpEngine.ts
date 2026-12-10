@@ -37,6 +37,7 @@ import {
   getNextPRNumber,
   getNextPaymentVoucherNumber,
   getPreviouslyDeliveredForPILine,
+  isCustomerPiApproved,
   isProductActiveForPI,
   resolveProductSizeLabel,
 } from '../utils/calculations';
@@ -353,8 +354,7 @@ export function generateSupplierGroupedPOsFromPI(
     return { ok: false, error: 'Proforma Invoice not found.' };
   }
 
-  const approvableOrApproved = ['Approved', 'Sent to Customer', 'Confirmed', 'Open', 'In Production'];
-  if (!approvableOrApproved.includes(pi.status)) {
+  if (!isCustomerPiApproved(pi)) {
     return {
       ok: false,
       error: `Blocked: PI ${pi.piNumber} is "${pi.status}". Only Approved / Confirmed PIs can generate Supplier POs.`,
@@ -659,7 +659,7 @@ export function generateSupplierGroupedPOsFromPI(
       customerPIs: nextPIs,
       purchaseRequisitions: runningPRs,
       supplierPOs: runningPOs,
-      auditLogs: [audit, ...(state.auditLogs || [])].slice(0, 250),
+      auditLogs: [audit, ...(state.auditLogs || [])].slice(0, 3000),
     },
   };
 }
@@ -672,6 +672,12 @@ export function generatePurchaseReqsFromPI(
 ): EngineResult<PurchaseRequisition[]> {
   const pi = state.customerPIs.find((p) => p.id === piId);
   if (!pi) return { ok: false, error: 'PI not found.' };
+  if (!isCustomerPiApproved(pi)) {
+    return {
+      ok: false,
+      error: `Blocked: PI ${pi.piNumber} is "${pi.status}". Approve the PI before generating Purchase Requisitions.`,
+    };
+  }
 
   const stockLedger = buildStockLedger({
     customerPIs: state.customerPIs,
@@ -754,7 +760,7 @@ export function generatePurchaseReqsFromPI(
           `Created ${createdPRs.length} Purchase Requirement(s) from ${pi.piNumber}`
         ),
         ...(state.auditLogs || []),
-      ].slice(0, 250),
+      ].slice(0, 3000),
     },
   };
 }
@@ -983,7 +989,7 @@ export function validateAndPostGRN(
           `${grn.poNumber} · Accepted ${grn.totalAcceptedQty} Pcs, Rejected ${grn.totalRejectedQty} Pcs (${verificationStatus})`
         ),
         ...(state.auditLogs || []),
-      ].slice(0, 250),
+      ].slice(0, 3000),
     },
   };
 }
@@ -1072,7 +1078,7 @@ export function verifyAndPostPendingGrn(
           `Verified and posted ${postedGrn.totalAcceptedQty} Pcs to inventory`
         ),
         ...(state.auditLogs || []),
-      ].slice(0, 250),
+      ].slice(0, 3000),
     },
   };
 }
@@ -1266,7 +1272,7 @@ export function postSupplierPaymentAllocations(
           `${payment.supplierName} · Paid ৳${totalPaidBdt.toLocaleString()} (${validAllocs.length} bill allocation(s))`
         ),
         ...(state.auditLogs || []),
-      ].slice(0, 250),
+      ].slice(0, 3000),
     },
   };
 }
@@ -1290,7 +1296,7 @@ export function createCustomerInvoiceFromPI(
 ): EngineResult<CustomerInvoice> {
   const pi = state.customerPIs.find((p) => p.id === params.piId);
   if (!pi) return { ok: false, error: 'Customer PI not found.' };
-  if (pi.status === 'Draft' || pi.status === 'Rejected' || pi.status === 'Cancelled') {
+  if (!isCustomerPiApproved(pi)) {
     return { ok: false, error: `Cannot invoice PI ${pi.piNumber} in status "${pi.status}".` };
   }
 
@@ -1388,7 +1394,7 @@ export function createCustomerInvoiceFromPI(
           `${invoice.customerName} · ${invoice.piNumber} · $${invoice.netReceivableUsd.toFixed(2)}`
         ),
         ...(state.auditLogs || []),
-      ].slice(0, 250),
+      ].slice(0, 3000),
     },
   };
 }
@@ -1509,7 +1515,7 @@ export function postCustomerReceipt(
           `${receipt.customerName} · Collected $${receipt.receivedAmountUsd.toFixed(2)} (${validAllocs.length} invoice(s))`
         ),
         ...(state.auditLogs || []),
-      ].slice(0, 250),
+      ].slice(0, 3000),
     },
   };
 }

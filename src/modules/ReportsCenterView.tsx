@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { BarChart3, Download, FileSpreadsheet, Landmark, Package, Receipt, ShoppingBag, Truck } from 'lucide-react';
 import { ArrangeableBlockGrid, ArrangeableFieldGrid } from '../components/ui/ArrangeableGrid';
 import { DataTable } from '../components/ui/DataTable';
+import { DateInput } from '../components/ui/DateInput';
 import { KpiCard } from '../components/ui/KpiCard';
 import { useErp } from '../context/ErpContext';
 import {
@@ -9,8 +10,10 @@ import {
   computeCustomerReceivablesSummary,
   formatCurrencyBdt,
   formatCurrencyUsd,
+  formatDate,
   formatNumber,
   getAgingBucket,
+  isCustomerPiApproved,
 } from '../utils/calculations';
 import {
   exportBillsToExcel,
@@ -31,11 +34,12 @@ export const ReportsCenterView: React.FC = () => {
 
   const inRange = (d: string) => (!fromDate || d >= fromDate) && (!toDate || d <= toDate);
 
-  // Sales data
+  // Sales data (Approved / active PIs only)
   const filteredPIs = useMemo(
     () =>
       state.customerPIs.filter(
         (pi) =>
+          isCustomerPiApproved(pi) &&
           inRange(pi.piDate) &&
           (retailerFilter === 'ALL' || pi.retailer === retailerFilter)
       ),
@@ -95,10 +99,9 @@ export const ReportsCenterView: React.FC = () => {
                 key: 'fromDate',
                 label: 'From Date',
                 render: () => (
-                  <input
-                    type="date"
+                  <DateInput
                     value={fromDate}
-                    onChange={(e) => setFromDate(e.target.value)}
+                    onChange={setFromDate}
                     className={`${FILTER_CONTROL_CLS} w-full`}
                   />
                 ),
@@ -107,10 +110,9 @@ export const ReportsCenterView: React.FC = () => {
                 key: 'toDate',
                 label: 'To Date',
                 render: () => (
-                  <input
-                    type="date"
+                  <DateInput
                     value={toDate}
-                    onChange={(e) => setToDate(e.target.value)}
+                    onChange={setToDate}
                     className={`${FILTER_CONTROL_CLS} w-full`}
                   />
                 ),
@@ -247,7 +249,7 @@ export const ReportsCenterView: React.FC = () => {
                           'PI Register',
                           filteredPIs.map((p) => ({
                             'PI Number': p.piNumber,
-                            'PI Date': p.piDate,
+                            'PI Date': formatDate(p.piDate, ''),
                             Customer: p.customerName,
                             Retailer: p.retailer,
                             'Order Ref': p.customerOrderRef,
@@ -290,7 +292,7 @@ export const ReportsCenterView: React.FC = () => {
                         key: 'piDate',
                         header: 'Date',
                         sortValue: (p) => p.piDate,
-                        render: (p) => <span className="font-mono-tabular text-xs">{p.piDate}</span>,
+                        render: (p) => <span className="font-mono-tabular text-xs">{formatDate(p.piDate)}</span>,
                       },
                       {
                         key: 'customerName',
@@ -364,8 +366,8 @@ export const ReportsCenterView: React.FC = () => {
                       'PO Number': po.poNumber,
                       'PI Number': po.piNumber,
                       Supplier: po.supplierName,
-                      'PO Date': po.poDate,
-                      'Expected Date': po.expectedDeliveryDate,
+                      'PO Date': formatDate(po.poDate, ''),
+                      'Expected Date': formatDate(po.expectedDeliveryDate, ''),
                       'Ordered Qty': po.totalQty,
                       'Received Qty': rec,
                       'Accepted Qty': acc,
@@ -422,7 +424,7 @@ export const ReportsCenterView: React.FC = () => {
                   const isLate = bal > 0 && po.expectedDeliveryDate < '2026-11-14';
                   return (
                     <span className="font-mono-tabular text-xs">
-                      {po.expectedDeliveryDate}{' '}
+                      {formatDate(po.expectedDeliveryDate)}{' '}
                       {isLate && <span className="text-[10px] font-bold text-[#9E1B32]">(LATE)</span>}
                     </span>
                   );
@@ -1069,7 +1071,7 @@ export const ReportsCenterView: React.FC = () => {
                 header: 'Date',
                 sortValue: (c) => c.deliveryDate,
                 render: (c) => (
-                  <span className="font-mono-tabular text-xs">{c.deliveryDate}</span>
+                  <span className="font-mono-tabular text-xs">{formatDate(c.deliveryDate)}</span>
                 ),
               },
               {

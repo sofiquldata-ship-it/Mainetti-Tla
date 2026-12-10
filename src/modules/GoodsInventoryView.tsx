@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { DateInput } from '../components/ui/DateInput';
 import {
   CheckCircle2,
   ChevronDown,
@@ -25,6 +26,7 @@ import {
 import {
   formatCurrencyBdt,
   formatCurrencyUsd,
+  formatDate,
   formatNumber,
 } from '../utils/calculations';
 import { exportStockLedgerToExcel } from '../utils/excel';
@@ -583,8 +585,8 @@ export const GoodsInventoryView: React.FC = () => {
         <div>
           <p className="font-mono-tabular font-bold text-[#9E1B32]">{r.poNumber}</p>
           <p className="text-[11px] text-[#64748B]">
-            PO: {r.poDate}
-            {r.expectedDeliveryDate ? ` · Due: ${r.expectedDeliveryDate}` : ''}
+            PO: {formatDate(r.poDate)}
+            {r.expectedDeliveryDate ? ` · Due: ${formatDate(r.expectedDeliveryDate)}` : ''}
           </p>
         </div>
       ),
@@ -673,7 +675,7 @@ export const GoodsInventoryView: React.FC = () => {
           <StatusBadge label={r.receiptStatus} tone={getReceiptTone(r.receiptStatus)} />
           {r.lastChallanNo && (
             <p className="text-[10px] text-[#64748B] mt-0.5 truncate max-w-[140px]">
-              Ch: {r.lastChallanNo} ({r.lastReceiveDate})
+              Ch: {r.lastChallanNo} ({formatDate(r.lastReceiveDate)})
             </p>
           )}
         </div>
@@ -719,8 +721,8 @@ export const GoodsInventoryView: React.FC = () => {
         <div>
           <p className="font-mono-tabular font-bold text-[#9E1B32]">{r.poNumber}</p>
           <p className="text-[11px] text-[#64748B]">
-            Date: {r.poDate}
-            {r.expectedDeliveryDate ? ` · Due: ${r.expectedDeliveryDate}` : ''}
+            Date: {formatDate(r.poDate)}
+            {r.expectedDeliveryDate ? ` · Due: ${formatDate(r.expectedDeliveryDate)}` : ''}
           </p>
         </div>
       ),
@@ -937,7 +939,7 @@ export const GoodsInventoryView: React.FC = () => {
       render: (r) => (
         <div>
           <p className="font-mono-tabular font-bold text-[#065F46]">{r.grnNumber}</p>
-          <p className="text-[11px] text-[#64748B]">{r.receiveDate}</p>
+          <p className="text-[11px] text-[#64748B]">{formatDate(r.receiveDate)}</p>
         </div>
       ),
     },
@@ -1220,11 +1222,10 @@ export const GoodsInventoryView: React.FC = () => {
       labelClassName: labelCls,
       className: 'lg:col-span-2',
       render: () => (
-        <input
-          type="date"
+        <DateInput
           required
           value={receiveDate}
-          onChange={(e) => setReceiveDate(e.target.value)}
+          onChange={setReceiveDate}
           className={`${inputCls} min-w-0 !px-2`}
         />
       ),
@@ -1310,7 +1311,7 @@ export const GoodsInventoryView: React.FC = () => {
                     </span>
                     <span className="text-[11px] text-[#64748B]">
                       Buyer: {selectedPO.retailer || '—'} · Due:{' '}
-                      {selectedPO.expectedDeliveryDate || '—'}
+                      {formatDate(selectedPO.expectedDeliveryDate)}
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5">

@@ -15,7 +15,7 @@ import { StatusBadge, getToneForStatus } from '../components/ui/StatusBadge';
 import { useErp } from '../context/ErpContext';
 import { SupplierPO } from '../types/erp';
 import { buildOfficialPODocument, downloadSupplierPOPdf } from '../utils/poDocument';
-import { MAINETTI_COMPANY_LOGO_PATH } from '../utils/companyLogo';
+import { MAINETTI_COMPANY_LOGO_PATH, normalizeUploadedLogoDataUrl } from '../utils/companyLogo';
 
 interface PrintPOModalProps {
   po: SupplierPO | null;
@@ -40,21 +40,20 @@ export const PrintPOModal: React.FC<PrintPOModalProps> = ({ po, onClose }) => {
 
   const customLogoUri = state.settings.companyLogoDataUri;
 
-  const handleUploadLogo = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleUploadLogo = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        updateSettings({
-          ...state.settings,
-          companyLogoDataUri: reader.result,
-        });
-        notify('Company logo updated permanently for all PO Prints & PDFs.', 'success');
-      }
-    };
-    reader.readAsDataURL(file);
     e.target.value = '';
+    if (!file) return;
+    try {
+      const normalizedUri = await normalizeUploadedLogoDataUrl(file);
+      updateSettings({
+        ...state.settings,
+        companyLogoDataUri: normalizedUri,
+      });
+      notify('Company logo updated across the full ERP.', 'success');
+    } catch {
+      notify('Could not read uploaded logo image.', 'error');
+    }
   };
 
   const handleResetLogo = () => {
@@ -62,7 +61,7 @@ export const PrintPOModal: React.FC<PrintPOModalProps> = ({ po, onClose }) => {
       ...state.settings,
       companyLogoDataUri: undefined,
     });
-    notify('Reverted to default Mainetti company logo.', 'info');
+    notify('Reverted to default company logo.', 'info');
   };
 
   const handleSetVdsTdsMode = (nextMode: 'excluding' | 'including') => {
@@ -108,7 +107,7 @@ export const PrintPOModal: React.FC<PrintPOModalProps> = ({ po, onClose }) => {
               type="button"
               onClick={handleResetLogo}
               className="inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2 py-1.5 text-[11px] font-semibold text-[#64748B] hover:text-[#0F172A] hover:bg-[#F1F5F9] transition-colors cursor-pointer"
-              title="Reset to default Mainetti logo"
+              title="Reset to default logo"
             >
               <RotateCcw className="h-3 w-3" />
             </button>
@@ -477,7 +476,7 @@ export const PrintPOModal: React.FC<PrintPOModalProps> = ({ po, onClose }) => {
                 <div className="border-t border-[#94A3B8] pt-1.5">
                   <p className="text-[10px] font-bold text-[#9E1B32]">Authorized Signatory</p>
                   <p className="text-[9px] text-[#64748B]">
-                    For Mainetti TLA Solutions Bangladesh Pvt. Ltd.
+                    For {doc.companyLegalName}
                   </p>
                 </div>
               </div>

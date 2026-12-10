@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { DateInput } from '../components/ui/DateInput';
 import {
   AlertTriangle,
   CheckSquare,
@@ -19,12 +20,14 @@ import { StatusBadge, getToneForStatus } from '../components/ui/StatusBadge';
 import { useErp } from '../context/ErpContext';
 import { evaluateThreeWayMatch } from '../services/erpEngine';
 import { BillCompliance, BillStage, SupplierBill } from '../types/erp';
+import { MAINETTI_COMPANY_LOGO_PATH } from '../utils/companyLogo';
 import { FILTER_CONTROL_CLS, FORM_INPUT_CLS, FORM_LABEL_CLS } from '../utils/uiStyles';
 import {
   calculateBillPayable,
   computeAgingDays,
   formatCurrencyBdt,
   formatCurrencyUsd,
+  formatDate,
   formatNumber,
   getAgingBucket,
   getMissingComplianceDocs,
@@ -307,7 +310,7 @@ export const SupplierBillsView: React.FC = () => {
       missing.length > 0
         ? `Dear ${contact} (${b.supplierName}),\n\nRegarding our PO: ${b.poNumber} (Bill Ref: ${b.billRefNo}, GRN Accepted Qty: ${formatNumber(
             b.grnAcceptedQty
-          )} Pcs on ${b.grnDate}), your payment is currently ON HOLD due to the following missing compliance documents:\n${missing
+          )} Pcs on ${formatDate(b.grnDate)}), your payment is currently ON HOLD due to the following missing compliance documents:\n${missing
             .map((m, i) => `${i + 1}. ${m}`)
             .join(
               '\n'
@@ -344,7 +347,7 @@ export const SupplierBillsView: React.FC = () => {
         <div>
           <p className="font-mono-tabular font-bold text-[#9E1B32]">{r.poNumber}</p>
           <p className="text-[11px] text-[#475569]">
-            {r.billRefNo} · {r.billDate}
+            {r.billRefNo} · {formatDate(r.billDate)}
           </p>
         </div>
       ),
@@ -612,10 +615,9 @@ export const SupplierBillsView: React.FC = () => {
                         label: 'Bill Date',
                         labelClassName: labelCls,
                         render: () => (
-                          <input
-                            type="date"
+                          <DateInput
                             value={billDate}
-                            onChange={(e) => setBillDate(e.target.value)}
+                            onChange={setBillDate}
                             className={inputCls}
                           />
                         ),
@@ -989,8 +991,17 @@ export const SupplierBillsView: React.FC = () => {
       >
         {printBill && (
           <div className="space-y-2 text-xs text-[#0F172A]">
-            <div className="border-b-2 border-[#9E1B32] pb-3 flex justify-between">
-              <div>
+            <div className="border-b-2 border-[#9E1B32] pb-3 flex justify-between items-start gap-3">
+              <div className="space-y-1">
+                <img
+                  src={state.settings.companyLogoDataUri || MAINETTI_COMPANY_LOGO_PATH}
+                  alt={state.settings.companyName}
+                  className={
+                    state.settings.companyLogoDataUri
+                      ? 'h-9 max-w-[200px] w-auto object-contain object-left select-none'
+                      : 'h-9 w-auto object-contain -ml-2 select-none'
+                  }
+                />
                 <h2 className="font-bold text-base text-[#9E1B32]">{state.settings.companyName}</h2>
                 <p>BIN: {state.settings.binNo} | TIN: {state.settings.tinNo}</p>
               </div>
@@ -1007,8 +1018,8 @@ export const SupplierBillsView: React.FC = () => {
               </div>
               <div className="text-right">
                 <p className="text-[10px] uppercase text-[#64748B] font-bold">Dates & Stage</p>
-                <p>GRN Date: {printBill.grnDate}</p>
-                <p>Bill Date: {printBill.billDate}</p>
+                <p>GRN Date: {formatDate(printBill.grnDate)}</p>
+                <p>Bill Date: {formatDate(printBill.billDate)}</p>
                 <p className="font-bold">{printBill.stage}</p>
               </div>
             </div>
