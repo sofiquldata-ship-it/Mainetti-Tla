@@ -212,6 +212,7 @@ export const AppSettingsView: React.FC = () => {
 
     const mergedSaved: ErpSettings = {
       ...savedSettingsRef.current,
+      companyLogoDataUri: draft.companyLogoDataUri,
       theme: resolved,
     };
 
@@ -221,6 +222,8 @@ export const AppSettingsView: React.FC = () => {
         pendingThemeSaveTimerRef.current = null;
       }
       pendingThemeSettingsRef.current = null;
+      prevSavedCoreKeyRef.current = getCoreSettingsKey(mergedSaved);
+      savedSettingsRef.current = mergedSaved;
       updateSettings(mergedSaved);
       return;
     }
@@ -234,6 +237,8 @@ export const AppSettingsView: React.FC = () => {
       const latest = pendingThemeSettingsRef.current;
       pendingThemeSettingsRef.current = null;
       if (latest) {
+        prevSavedCoreKeyRef.current = getCoreSettingsKey(latest);
+        savedSettingsRef.current = latest;
         updateSettings(latest);
       }
     }, 350);
@@ -267,9 +272,34 @@ export const AppSettingsView: React.FC = () => {
         ...prev,
         companyLogoDataUri: normalizedUri,
       }));
-      notify('Logo loaded into preview. Click Save Changes to apply across the full ERP.', 'info');
+      if (canManage) {
+        const nextSaved: ErpSettings = {
+          ...savedSettingsRef.current,
+          companyLogoDataUri: normalizedUri,
+        };
+        prevSavedCoreKeyRef.current = getCoreSettingsKey(nextSaved);
+        savedSettingsRef.current = nextSaved;
+        updateSettings(nextSaved);
+        notify('Company logo uploaded & applied across the full ERP.', 'success');
+      } else {
+        notify('Logo loaded into preview. Switch to Admin to save across the ERP.', 'info');
+      }
     } catch {
       notify('Could not read uploaded logo image.', 'error');
+    }
+  };
+
+  const handleResetLogo = () => {
+    setDraft((prev) => ({ ...prev, companyLogoDataUri: undefined }));
+    if (canManage) {
+      const nextSaved: ErpSettings = {
+        ...savedSettingsRef.current,
+        companyLogoDataUri: undefined,
+      };
+      prevSavedCoreKeyRef.current = getCoreSettingsKey(nextSaved);
+      savedSettingsRef.current = nextSaved;
+      updateSettings(nextSaved);
+      notify('Reverted to default company logo across the ERP.', 'info');
     }
   };
 
@@ -747,9 +777,7 @@ export const AppSettingsView: React.FC = () => {
                       <button
                         type="button"
                         disabled={!canManage}
-                        onClick={() =>
-                          setDraft((prev) => ({ ...prev, companyLogoDataUri: undefined }))
-                        }
+                        onClick={handleResetLogo}
                         className="inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-2 text-xs font-semibold text-[#475569] hover:bg-[#F1F5F9] whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         <RefreshCw className="h-3.5 w-3.5" />

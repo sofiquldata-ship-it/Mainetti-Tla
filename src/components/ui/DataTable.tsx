@@ -159,7 +159,7 @@ export function DataTable<T>({
       <div className="w-full max-w-full overflow-x-auto">
         <table className="w-full border-collapse text-left">
           <thead>
-            <tr className="bg-[#F9EBEE] border-b border-[#F3C5CD]">
+            <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0]">
               {orderedColumns.map((col, idx) => {
                 const sortable = Boolean(col.sortValue);
                 const isActive = sortKey === col.key;
@@ -204,18 +204,20 @@ export function DataTable<T>({
                       if (!arrangeMode) handleSort(col.key, sortable);
                     }}
                     title="Drag column header to reorder"
-                    className={`px-3 ${
+                    className={`group/col px-3.5 ${
                       compact ? 'py-2' : 'py-2.5'
-                    } text-[11px] font-bold uppercase tracking-wider text-[#881337] whitespace-nowrap select-none cursor-grab active:cursor-grabbing ${
-                      sortable && !arrangeMode ? 'hover:bg-[#F5DCE1]' : 'hover:bg-[#F5DCE1]/60'
-                    } ${isDragOver ? 'ring-2 ring-inset ring-[#9E1B32] bg-[#F5DCE1]' : ''} ${
+                    } text-[11px] font-semibold uppercase tracking-wider text-[#475569] whitespace-nowrap select-none cursor-grab active:cursor-grabbing transition-colors ${
+                      sortable && !arrangeMode ? 'hover:bg-[#F1F5F9] hover:text-[#0F172A]' : 'hover:bg-[#F1F5F9]/70'
+                    } ${isDragOver ? 'ring-2 ring-inset ring-[#9E1B32] bg-[#F1F5F9]' : ''} ${
                       col.widthClass || ''
                     }`}
                   >
                     <div className={`inline-flex items-center gap-1 w-full ${alignCls}`}>
                       <GripVertical
-                        className={`h-3 w-3 shrink-0 cursor-grab ${
-                          arrangeMode ? 'text-[#9E1B32]' : 'text-[#9E1B32]/40'
+                        className={`h-3 w-3 shrink-0 cursor-grab transition-all ${
+                          arrangeMode
+                            ? 'text-[#9E1B32] w-3 opacity-100'
+                            : 'text-[#94A3B8] w-0 opacity-0 group-hover/col:w-3 group-hover/col:opacity-75'
                         }`}
                       />
                       <span>{col.header}</span>
@@ -228,7 +230,7 @@ export function DataTable<T>({
                             type="button"
                             disabled={idx === 0}
                             onClick={() => handleNudgeCol(col.key, -1)}
-                            className="p-0.5 rounded border border-[#F3C5CD] bg-white text-[#881337] hover:bg-[#FFF1F2] disabled:opacity-30"
+                            className="p-0.5 rounded border border-[#CBD5E1] bg-white text-[#334155] hover:bg-[#F1F5F9] disabled:opacity-30"
                             title="Move Column Left"
                           >
                             <ArrowLeft className="h-2.5 w-2.5" />
@@ -237,7 +239,7 @@ export function DataTable<T>({
                             type="button"
                             disabled={idx === orderedColumns.length - 1}
                             onClick={() => handleNudgeCol(col.key, 1)}
-                            className="p-0.5 rounded border border-[#F3C5CD] bg-white text-[#881337] hover:bg-[#FFF1F2] disabled:opacity-30"
+                            className="p-0.5 rounded border border-[#CBD5E1] bg-white text-[#334155] hover:bg-[#F1F5F9] disabled:opacity-30"
                             title="Move Column Right"
                           >
                             <ArrowRight className="h-2.5 w-2.5" />
@@ -245,7 +247,13 @@ export function DataTable<T>({
                         </span>
                       )}
                       {sortable && !arrangeMode && (
-                        <span className="inline-flex text-[#9E1B32]">
+                        <span
+                          className={`inline-flex transition-opacity ${
+                            isActive
+                              ? 'text-[#9E1B32] opacity-100'
+                              : 'text-[#94A3B8] opacity-0 group-hover/col:opacity-80'
+                          }`}
+                        >
                           {isActive ? (
                             sortDir === 'asc' ? (
                               <ArrowUp className="h-3 w-3" />
@@ -253,7 +261,7 @@ export function DataTable<T>({
                               <ArrowDown className="h-3 w-3" />
                             )
                           ) : (
-                            <ArrowUpDown className="h-3 w-3 opacity-45" />
+                            <ArrowUpDown className="h-3 w-3" />
                           )}
                         </span>
                       )}
@@ -277,7 +285,7 @@ export function DataTable<T>({
                 <tr
                   key={rowKey(row)}
                   onClick={onRowClick ? () => onRowClick(row) : undefined}
-                  className={`transition-colors hover:bg-[#F9EBEE]/45 ${
+                  className={`transition-colors hover:bg-[#F8FAFC] ${
                     onRowClick ? 'cursor-pointer' : ''
                   } ${rowClassName ? rowClassName(row) : ''}`}
                 >

@@ -38,8 +38,12 @@ async function startServer() {
     const health = await checkSqlHealth();
     console.log(`[Mainetti ERP Server] Running at http://localhost:${port}`);
     if (health.connected) {
+      const updatedNote =
+        health.appliedScripts && health.appliedScripts.length > 0
+          ? ` Auto-updated: ${health.appliedScripts.join(', ')}.`
+          : ' Schema up to date.';
       console.log(
-        `[Mainetti ERP DB] Microsoft SQL Server Express CONNECTED (${health.server}/${health.database}) — ${health.tableCount} tables ready.`
+        `[Mainetti ERP DB] Microsoft SQL Server Express CONNECTED (${health.server}/${health.database}, source=${health.configSource}) — ${health.tableCount} tables ready.${updatedNote}`
       );
     } else {
       console.warn(

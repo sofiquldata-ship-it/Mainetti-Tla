@@ -1,89 +1,48 @@
-# Mainetti TLA ERP — Local SQL Server Express Setup Guide (English & বাংলা)
+# Mainetti TLA ERP — Local SQL Server Express Setup & Auto-Update Guide (English & বাংলা)
 
-This guide explains how to run the **Mainetti TLA Bangladesh Operations ERP** on your local computer connected to **Microsoft SQL Server Express (`SQLEXPRESS`)**.
-
----
-
-## 1. Prerequisites on Your Local Computer
-1. **Node.js v20+** installed ([nodejs.org](https://nodejs.org)).
-2. **Microsoft SQL Server Express (2019 or 2022)** + **SQL Server Management Studio (SSMS)**.
+This app **automatically creates and updates** your Microsoft SQL Server Express database, tables, columns, views, and stored procedures whenever the app starts — **no manual SQL queries required in SSMS**.
 
 ---
 
-## 2. Enable TCP/IP & SQL Login in SQL Server Express (Important!)
-1. Open **SQL Server Configuration Manager** (Windows Search).
-2. Go to **SQL Server Network Configuration** -> **Protocols for SQLEXPRESS**.
-3. Right-click **TCP/IP** -> **Enable**.
-4. Right-click **TCP/IP** -> **Properties** -> **IP Addresses** tab -> scroll to **IPAll**:
-   - Set **TCP Dynamic Ports** to blank (empty).
-   - Set **TCP Port** to `1433`.
-5. Go to **SQL Server Services** -> right-click **SQL Server (SQLEXPRESS)** -> **Restart**.
-6. In **SSMS**, right-click your server -> **Properties** -> **Security** -> select **SQL Server and Windows Authentication mode**, then restart SQL Server.
-7. Enable a SQL login (e.g., create a dedicated user `erp_user` with `db_owner` role on `MainettiTlaErp`, or enable `sa` with a strong password).
+## 1. Prerequisites on Your Local PC
+1. **Node.js v20+** ([nodejs.org](https://nodejs.org)).
+2. **Microsoft SQL Server Express (2019 or 2022)**.
+
+### Enable TCP/IP & SQL Login (One-Time SQL Server Setup)
+1. Open **SQL Server Configuration Manager** -> **SQL Server Network Configuration** -> **Protocols for SQLEXPRESS**.
+2. Right-click **TCP/IP** -> **Enable**.
+3. Open **TCP/IP Properties** -> **IP Addresses** -> **IPAll**:
+   - Clear **TCP Dynamic Ports**
+   - Set **TCP Port** = `1433`
+4. Restart **SQL Server (SQLEXPRESS)** in Windows Services.
+5. In **SSMS** -> Server **Properties** -> **Security** -> enable **SQL Server and Windows Authentication mode** (then restart SQL Server) and ensure your SQL login (e.g. `sa` or custom `sysadmin`/`dbcreator` login) has a password.
 
 ---
 
-## 3. Run the 5 Modular SQL Scripts in SSMS (In Exact Order)
-Open each file from the `/database/` folder in SSMS and press **F5 (Execute)**:
-
-1. `database/01_create_database_and_schema.sql` — Creates database `MainettiTlaErp` at `E:\MY_APP_2026\Mainetti Tla App\Database\` (`MainettiTlaErp.mdf` & `MainettiTlaErp_log.ldf`) and schema `erp`. (If SSMS shows `Access is denied`, right-click the `Database` folder -> Properties -> Security -> grant Full Control/Modify to `NT SERVICE\MSSQL$SQLEXPRESS`.)
-2. `database/02_master_tables.sql` — Creates **12 dedicated Master Data tables** (`erp.Master_*`):
-   - `erp.Master_Customers`
-   - `erp.Master_Retailers`
-   - `erp.Master_Suppliers`
-   - `erp.Master_Warehouses`
-   - `erp.Master_Vehicles`
-   - `erp.Master_LabelProductTypes`
-   - `erp.Master_FoldFinishTypes`
-   - `erp.Master_MushakProductTypes`
-   - `erp.Master_UnitsOfMeasure`
-   - `erp.Master_MaterialsSubstrates`
-   - `erp.Master_ProductsArtworks`
-   - `erp.Master_SupplierPriceBook`
-3. `database/03_transaction_and_system_tables.sql` — Creates **28 dedicated Transactional & System tables** (`erp.Trans_*` and `erp.Sys_*`) for PI, PR, PO, GRN, QC, Stock, Delivery Challan, Supplier Bills/Payments, Customer Invoices/Receipts, Settings, Users, and Audit Logs.
-4. `database/04_views_and_reporting_queries.sql` — Creates 6 reusable MIS views (`CREATE OR ALTER VIEW`).
-5. `database/05_stored_procedures.sql` — Creates all modular Stored Procedures (`CREATE OR ALTER PROCEDURE`).
-
-> **Easy Future Updates:** All scripts are **idempotent** (`IF OBJECT_ID IS NULL` / `CREATE OR ALTER`). You can modify any View or Stored Procedure anytime and simply re-run it with **F5**.
+## 2. Run Locally (Zero Manual SQL Needed!)
+1. Double-click **`Start-Mainetti-ERP.bat`** (or run `npm install` then `npm run dev` in terminal).
+2. Open **`http://localhost:3000`** in your browser.
+3. On first launch, if `.env` is not set yet, click **Configure Local SQL Server Connection** right in the browser, enter your existing SQL Server & Database Name (e.g. `MainettiTlaErp`), and click **Connect to Existing DB & Save**.
+   - The server connects strictly to your **existing database** (it does **not** create a new database).
+   - It automatically updates schema `[erp]`, any missing tables/columns, **views**, and **stored procedures** without touching existing data.
+   - It saves your connection both to `.env` inside the project AND to your Windows profile (`%LOCALAPPDATA%\Mainetti-TLA-ERP\db.config.json`) outside the project folder.
 
 ---
 
-## 4. Configure `.env` in Project Root
-Copy `.env.example` to `.env` and fill in your local SQL Server Express details:
-
-```env
-DB_SERVER=localhost
-DB_INSTANCE=SQLEXPRESS
-DB_PORT=1433
-DB_NAME=MainettiTlaErp
-DB_USER=sa
-DB_PASSWORD=YourStrongPasswordHere
-DB_ENCRYPT=false
-DB_TRUST_SERVER_CERTIFICATE=true
-PORT=3000
-```
-
-> **Note:** If you set `DB_PORT=1433` (static port), `DB_INSTANCE` can be left blank or set to `SQLEXPRESS`. Using static port `1433` is the fastest and most reliable setup on Windows.
+## 3. How Git Updates & File Replacement Work Safely (No Lost Data, No Broken DB!)
+Whenever you push changes to Git, download the updated code, and **replace the files** in your local PC folder:
+1. **Database Connection Never Breaks:** Even if replacing the folder overwrites or removes `.env`, the app automatically reads your saved SQL connection from `%LOCALAPPDATA%\Mainetti-TLA-ERP\db.config.json`.
+2. **Database Schema Updates Automatically:** When you run **`Start-Mainetti-ERP.bat`** (or `npm run dev`), the server checks SHA-256 hashes in `erp.Sys_SchemaMigrations` and automatically:
+   - Adds any **new tables** or **new columns** (`ALTER TABLE ... ADD`) inside your existing database without touching existing data.
+   - Updates all **SQL Views & Stored Procedures** (`CREATE OR ALTER`).
+   - Updates npm packages (`npm install`) if new dependencies were added.
 
 ---
 
-## 5. Run the App Locally
-```bash
-npm install
-npm run dev
-```
-Open **`http://localhost:3000`** in your browser!
-- When SQL Server Express is connected, the app automatically loads and saves every Master record, PI, PO, GRN, Challan, and Payment into its own individual SQL Server table.
-- To inspect row counts in SSMS anytime, run:
-  ```sql
-  EXEC erp.usp_Sys_GetTableSummary;
-  ```
-
----
-
-## সংক্ষেপে বাংলা নির্দেশনা (Quick Bengali Steps)
-1. আপনার কম্পিউটারে **SQL Server Configuration Manager** থেকে `SQLEXPRESS`-এর **TCP/IP Enable** করুন এবং **IPAll -> TCP Port = 1433** সেট করে সার্ভিস রিস্টার্ট করুন।
-2. **SSMS** ওপেন করে `database/` ফোল্ডারের ৫টি SQL ফাইল (`01_` থেকে `05_`) সিরিয়াল অনুযায়ী চালিয়ে দিন (F5)।
-3. প্রজেক্ট ফোল্ডারে `.env.example` কপি করে `.env` নামে সেভ করুন এবং আপনার `DB_USER` ও `DB_PASSWORD` বসিয়ে দিন।
-4. টার্মিনালে `npm install` এবং তারপর `npm run dev` রান করুন।
-5. ব্রাউজারে `http://localhost:3000` ওপেন করলেই অ্যাপটি অটোমেটিক আপনার লোকাল SQL Server Express ডাটাবেজের ৪০টি আলাদা টেবিলের সাথে সিঙ্ক হয়ে যাবে।
+## সংক্ষেপে বাংলা গাইড (প্রতিদিন ও কোড আপডেটের পর করণীয়)
+1. প্রথমবার পিসিতে SQL Server Express-এর **TCP/IP (Port 1433)** ও **SQL Authentication** অন করুন।
+2. প্রজেক্ট ফোল্ডারের **`Start-Mainetti-ERP.bat`** ডাবল-ক্লিক করে চালু করুন এবং ব্রাউজারে `http://localhost:3000` খুলুন।
+3. প্রথমবার ব্রাউজারে **Configure Local SQL Server Connection** অংশে আপনার বিদ্যমান (existing) ডাটাবেজের নাম, ইউজার ও পাসওয়ার্ড দিয়ে **Connect to Existing DB & Save** চাপুন—অ্যাপ কোনো নতুন ডাটাবেজ তৈরি না করেই আপনার বর্তমান ডাটাবেজে শুধু নতুন টেবিল, কলাম, ভিউ ও স্টোরড প্রসিডিউর অটোমেটিক আপডেট করে নেবে।
+4. **ভবিষ্যতে Git থেকে নতুন কোড ডাউনলোড করে ফোল্ডার রিপ্লেস করলে:**
+   - আপনার ডাটাবেজ কানেকশন (`%LOCALAPPDATA%\Mainetti-TLA-ERP\db.config.json`-এ সেভ থাকায়) নষ্ট হবে না।
+   - পুরনো কোনো ডাটা না মুছেই অ্যাপ চালু হওয়ার সাথে সাথে বিদ্যমান ডাটাবেজ অটোমেটিক আপডেট হয়ে যাবে।

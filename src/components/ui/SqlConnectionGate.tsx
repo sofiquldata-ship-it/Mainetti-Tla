@@ -1,14 +1,22 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  CheckCircle2,
   Database,
   FlaskConical,
   Loader2,
   RefreshCw,
   Server,
+  SlidersHorizontal,
   Terminal,
 } from 'lucide-react';
 import { useErp } from '../../context/ErpContext';
+import {
+  fetchLocalDbConfig,
+  saveAndAutoMigrateDbConfig,
+  type LocalDbConfigInfo,
+} from '../../services/sqlApiClient';
+import { FORM_INPUT_CLS, FORM_LABEL_CLS } from '../../utils/uiStyles';
 
 interface SqlConnectionGateProps {
   children: React.ReactNode;
@@ -18,8 +26,40 @@ export const SqlConnectionGate: React.FC<SqlConnectionGateProps> = ({ children }
   const { dbStatus, dbError, sqlHealth, retrySqlConnection, enterDevPreviewSandbox } = useErp();
   const [retrying, setRetrying] = useState(false);
   const [enteringSandbox, setEnteringSandbox] = useState(false);
+  const [localConfigInfo, setLocalConfigInfo] = useState<LocalDbConfigInfo | null>(null);
+  const [showSetupForm, setShowSetupForm] = useState(false);
+  const [savingConfig, setSavingConfig] = useState(false);
+  const [configError, setConfigError] = useState<string | null>(null);
+  const [configSuccess, setConfigSuccess] = useState<string | null>(null);
+
+  const [dbServer, setDbServer] = useState('localhost');
+  const [dbInstance, setDbInstance] = useState('SQLEXPRESS');
+  const [dbPort, setDbPort] = useState('1433');
+  const [dbName, setDbName] = useState('MainettiTlaErp');
+  const [dbUser, setDbUser] = useState('sa');
+  const [dbPassword, setDbPassword] = useState('');
 
   const isDevMode = import.meta.env.DEV;
+
+  useEffect(() => {
+    if (dbStatus !== 'error') return;
+    let active = true;
+    void fetchLocalDbConfig().then((info) => {
+      if (!active || !info) return;
+      setLocalConfigInfo(info);
+      setDbServer(info.server || 'localhost');
+      setDbInstance(info.instance || '');
+      setDbPort(info.port || '1433');
+      setDbName(info.database || 'MainettiTlaErp');
+      setDbUser(info.user || 'sa');
+      if (info.localMode && !info.configured) {
+        setShowSetupForm(true);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [dbStatus]);
 
   const handleRetry = async () => {
     setRetrying(true);
@@ -40,6 +80,33 @@ export const SqlConnectionGate: React.FC<SqlConnectionGateProps> = ({ children }
     }
   };
 
+  const handleSaveLocalConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setConfigError(null);
+    setConfigSuccess(null);
+    setSavingConfig(true);
+    try {
+      const res = await saveAndAutoMigrateDbConfig({
+        server: dbServer,
+        instance: dbInstance,
+        port: dbPort,
+        database: dbName,
+        user: dbUser,
+        password: dbPassword,
+        encrypt: false,
+        trustServerCertificate: true,
+      });
+      if (!res.ok) {
+        setConfigError(res.error || 'Could not connect to SQL Server Express.');
+        return;
+      }
+      setConfigSuccess('Connected & auto-migrated SQL Server Express. Loading ERP...');
+      await retrySqlConnection();
+    } finally {
+      setSavingConfig(false);
+    }
+  };
+
   if (dbStatus === 'connected') {
     return <>{children}</>;
   }
@@ -51,8 +118,8 @@ export const SqlConnectionGate: React.FC<SqlConnectionGateProps> = ({ children }
           <div className="inline-flex items-center gap-1.5 font-semibold min-w-0">
             <FlaskConical className="h-3.5 w-3.5 shrink-0 text-[#B45309]" />
             <span className="truncate">
-              DEV PREVIEW SANDBOX: Testing with in-memory sample data (not persisted to SQL Server
-              or browser storage; disabled in production).
+              DEV PREVIEW SANDBOX: Testing with in-memory sample data (not persisted to SQL Server;
+              disabled in production).
             </span>
           </div>
           <button
@@ -82,10 +149,11 @@ export const SqlConnectionGate: React.FC<SqlConnectionGateProps> = ({ children }
               Mainetti TLA Supply Chain ERP
             </p>
             <h1 className="text-base font-bold text-[#0F172A]">
-              Connecting to Microsoft SQL Server Express...
+              Connecting &amp; Verifying SQL Server Schema...
             </h1>
             <p className="text-xs text-[#64748B]">
-              Verifying live database connectivity and loading ERP records via REST API.
+              Checking SQL Server connection, running automatic schema updates, and loading ERP
+              records.
             </p>
           </div>
         </div>
@@ -96,6 +164,7 @@ export const SqlConnectionGate: React.FC<SqlConnectionGateProps> = ({ children }
   const errorCode = sqlHealth?.errorCode || 'UNREACHABLE';
   const targetServer = sqlHealth?.server || 'localhost\\SQLEXPRESS';
   const targetDb = sqlHealth?.database || 'MainettiTlaErp';
+  const canEditLocalConfig = Boolean(localConfigInfo?.localMode);
 
   return (
     <div className="min-h-[100dvh] w-full flex items-center justify-center bg-[#F8FAFC] p-4">
@@ -114,8 +183,8 @@ export const SqlConnectionGate: React.FC<SqlConnectionGateProps> = ({ children }
               </span>
             </div>
             <p className="text-xs text-[#7F1D1D] mt-1">
-              This ERP stores all business data exclusively in Microsoft SQL Server Express. Browser
-              storage and production mock data fallbacks are disabled.
+              This ERP stores all business data in Microsoft SQL Server Express and auto-updates
+              tables, views, and procedures on startup.
             </p>
           </div>
         </div>
@@ -139,6 +208,143 @@ export const SqlConnectionGate: React.FC<SqlConnectionGateProps> = ({ children }
             </p>
           </div>
 
+          {canEditLocalConfig && (
+            <div className="rounded-xl border border-[#CBD5E1] bg-white overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowSetupForm((v) => !v)}
+                className="w-full px-4 py-3 bg-[#F8FAFC] flex items-center justify-between gap-2 text-left hover:bg-[#F1F5F9] transition-colors cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2 font-bold text-[#0F172A]">
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-[#9E1B32]" />
+                  <span>
+                    Configure Local SQL Server Connection (Saves Outside App Folder for Git Updates)
+                  </span>
+                </span>
+                <span className="text-[11px] font-semibold text-[#9E1B32]">
+                  {showSetupForm ? 'Hide' : 'Open Setup'}
+                </span>
+              </button>
+
+              {showSetupForm && (
+                <form onSubmit={handleSaveLocalConfig} className="p-4 border-t border-[#E2E8F0] space-y-3">
+                  <p className="text-[11px] text-[#475569] leading-relaxed">
+                    Enter your existing local SQL Server Express database details once. The app will
+                    connect directly to your existing{' '}
+                    <strong className="text-[#0F172A]">{dbName || 'MainettiTlaErp'}</strong>{' '}
+                    database (without creating a new database) and automatically update any missing
+                    tables, columns, views, or stored procedures on startup. Your connection is also
+                    saved to{' '}
+                    <code className="rounded bg-[#F1F5F9] px-1 py-0.5 font-mono-tabular">
+                      {localConfigInfo?.machineConfigPath || 'user profile config'}
+                    </code>{' '}
+                    so replacing code from Git will never break it.
+                  </p>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className={FORM_LABEL_CLS}>Server / Host</label>
+                      <input
+                        type="text"
+                        required
+                        value={dbServer}
+                        onChange={(e) => setDbServer(e.target.value)}
+                        placeholder="localhost"
+                        className={FORM_INPUT_CLS}
+                      />
+                    </div>
+                    <div>
+                      <label className={FORM_LABEL_CLS}>Instance Name</label>
+                      <input
+                        type="text"
+                        value={dbInstance}
+                        onChange={(e) => setDbInstance(e.target.value)}
+                        placeholder="SQLEXPRESS"
+                        className={FORM_INPUT_CLS}
+                      />
+                    </div>
+                    <div>
+                      <label className={FORM_LABEL_CLS}>TCP Port</label>
+                      <input
+                        type="text"
+                        value={dbPort}
+                        onChange={(e) => setDbPort(e.target.value)}
+                        placeholder="1433"
+                        className={FORM_INPUT_CLS}
+                      />
+                    </div>
+                    <div>
+                      <label className={FORM_LABEL_CLS}>Database Name</label>
+                      <input
+                        type="text"
+                        required
+                        value={dbName}
+                        onChange={(e) => setDbName(e.target.value)}
+                        placeholder="MainettiTlaErp"
+                        className={FORM_INPUT_CLS}
+                      />
+                    </div>
+                    <div>
+                      <label className={FORM_LABEL_CLS}>SQL Username</label>
+                      <input
+                        type="text"
+                        required
+                        value={dbUser}
+                        onChange={(e) => setDbUser(e.target.value)}
+                        placeholder="sa"
+                        className={FORM_INPUT_CLS}
+                      />
+                    </div>
+                    <div>
+                      <label className={FORM_LABEL_CLS}>
+                        SQL Password {localConfigInfo?.hasPassword ? '(leave blank to keep)' : '*'}
+                      </label>
+                      <input
+                        type="password"
+                        required={!localConfigInfo?.hasPassword}
+                        value={dbPassword}
+                        onChange={(e) => setDbPassword(e.target.value)}
+                        placeholder="Enter SQL password"
+                        className={FORM_INPUT_CLS}
+                      />
+                    </div>
+                  </div>
+
+                  {configError && (
+                    <div className="rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-[11px] font-medium text-[#B91C1C]">
+                      {configError}
+                    </div>
+                  )}
+                  {configSuccess && (
+                    <div className="rounded-lg border border-[#A7F3D0] bg-[#ECFDF5] px-3 py-2 text-[11px] font-semibold text-[#065F46] flex items-center gap-1.5">
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                      <span>{configSuccess}</span>
+                    </div>
+                  )}
+
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={savingConfig}
+                      className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#047857] px-4 text-xs font-semibold text-white hover:bg-[#065F46] disabled:opacity-60 transition-colors cursor-pointer"
+                    >
+                      {savingConfig ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Database className="h-3.5 w-3.5" />
+                      )}
+                      <span>
+                        {savingConfig
+                          ? 'Connecting & Updating Schema...'
+                          : 'Connect to Existing DB & Save'}
+                      </span>
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          )}
+
           <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 space-y-2.5">
             <div className="flex items-center gap-1.5 font-bold text-[#0F172A]">
               <Terminal className="h-3.5 w-3.5 text-[#9E1B32]" />
@@ -150,24 +356,13 @@ export const SqlConnectionGate: React.FC<SqlConnectionGateProps> = ({ children }
                 services are running in Windows Services.
               </li>
               <li>
-                Enable <strong>TCP/IP</strong> in SQL Server Configuration Manager and verify your
-                local <code className="rounded bg-[#F1F5F9] px-1 py-0.5 font-mono-tabular">.env</code>{' '}
-                file sets{' '}
-                <code className="rounded bg-[#F1F5F9] px-1 py-0.5 font-mono-tabular">
-                  DB_SERVER, DB_INSTANCE / DB_PORT, DB_NAME, DB_USER, DB_PASSWORD
-                </code>
-                .
+                Enable <strong>TCP/IP</strong> (Port 1433) in SQL Server Configuration Manager and
+                use <strong>SQL Server and Windows Authentication mode</strong>.
               </li>
               <li>
-                If this is a fresh installation, run scripts{' '}
-                <code className="rounded bg-[#F1F5F9] px-1 py-0.5 font-mono-tabular">
-                  /database/01_create_database_and_schema.sql
-                </code>{' '}
-                through{' '}
-                <code className="rounded bg-[#F1F5F9] px-1 py-0.5 font-mono-tabular">
-                  05_stored_procedures.sql
-                </code>{' '}
-                in SSMS.
+                No manual SSMS queries needed — once connected to your existing database, the
+                server automatically adds any new tables, columns, views, and stored procedures
+                without creating a new database or touching existing data.
               </li>
             </ol>
           </div>
@@ -175,7 +370,7 @@ export const SqlConnectionGate: React.FC<SqlConnectionGateProps> = ({ children }
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <span className="text-[11px] text-[#64748B]">
               See <code className="font-mono-tabular">/database/LOCAL_SQL_SERVER_SETUP.md</code> for
-              step-by-step setup instructions.
+              full local PC &amp; Git update instructions.
             </span>
             <div className="flex flex-wrap items-center gap-2">
               {isDevMode && (

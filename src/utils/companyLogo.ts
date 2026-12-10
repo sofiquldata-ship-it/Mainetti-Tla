@@ -60,3 +60,28 @@ export function fitPdfLogoBox(
   };
 }
 
+const ERP_COMPANY_LOGO_STORAGE_KEY = 'mainetti_erp_company_logo_v1';
+
+export function loadPersistedCompanyLogo(): string | undefined {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return undefined;
+    const raw = window.localStorage.getItem(ERP_COMPANY_LOGO_STORAGE_KEY);
+    if (!raw || !raw.startsWith('data:image/')) return undefined;
+    return raw;
+  } catch {
+    return undefined;
+  }
+}
+
+export function savePersistedCompanyLogo(logoDataUri?: string): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    if (logoDataUri && logoDataUri.startsWith('data:image/')) {
+      window.localStorage.setItem(ERP_COMPANY_LOGO_STORAGE_KEY, logoDataUri);
+    } else {
+      window.localStorage.removeItem(ERP_COMPANY_LOGO_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}

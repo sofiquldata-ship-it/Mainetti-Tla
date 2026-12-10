@@ -98,6 +98,7 @@ export function serializeExtendedSettings(cfg: ErpSettings): string {
     challanReceiptNote: cfg.challanReceiptNote ?? '',
     challanDeclarationNote: cfg.challanDeclarationNote ?? '',
     theme: cfg.theme ?? null,
+    fieldCustomizations: cfg.fieldCustomizations ?? null,
   });
 }
 

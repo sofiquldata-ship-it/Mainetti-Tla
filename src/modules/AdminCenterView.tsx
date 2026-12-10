@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Database,
@@ -116,6 +116,10 @@ export const AdminCenterView: React.FC = () => {
 
   // Settings form
   const [settingsDraft, setSettingsDraft] = useState(state.settings);
+
+  useEffect(() => {
+    setSettingsDraft(state.settings);
+  }, [state.settings]);
 
   const handleInspectExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

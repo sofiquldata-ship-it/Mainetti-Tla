@@ -1,13 +1,23 @@
 import React, { useMemo, useState } from 'react';
-import { Building2, Factory, Plus, Store, Tags, Trash2, Truck, Warehouse } from 'lucide-react';
+import {
+  Building2,
+  ChevronDown,
+  ChevronUp,
+  Factory,
+  Plus,
+  Store,
+  Trash2,
+  Truck,
+  Warehouse,
+} from 'lucide-react';
 import { ArrangeableBlockGrid, ArrangeableFieldGrid } from '../components/ui/ArrangeableGrid';
 import { DataColumn, DataTable } from '../components/ui/DataTable';
-import { MintSection } from '../components/ui/MintSection';
 import { StatusBadge, getToneForStatus } from '../components/ui/StatusBadge';
 import { useErp } from '../context/ErpContext';
 import {
   CurrencyCode,
   CustomerMaster,
+  ProductOptionCategory,
   RetailerMaster,
   SupplierMaster,
   VehicleMaster,
@@ -20,8 +30,8 @@ import {
   getNextRetailerCode,
   getNextSupplierCode,
 } from '../utils/calculations';
-import { ProductOptionsPanel } from './ProductOptionsPanel';
 import { FORM_INPUT_CLS } from '../utils/uiStyles';
+import { ProductOptionsPanel } from './ProductOptionsPanel';
 
 type MasterTab =
   | 'customers'
@@ -36,6 +46,67 @@ type MasterTab =
   | 'shipping-terms'
   | 'shipping-modes'
   | 'product-options';
+
+const PRIMARY_ENTITY_TABS: Array<{
+  id: 'customers' | 'retailers' | 'suppliers' | 'warehouses' | 'vehicles';
+  label: string;
+  singular: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: 'customers', label: 'Customers', singular: 'Customer', icon: Building2 },
+  { id: 'retailers', label: 'Retailers', singular: 'Retailer', icon: Store },
+  { id: 'suppliers', label: 'Suppliers', singular: 'Supplier', icon: Factory },
+  { id: 'warehouses', label: 'Warehouses', singular: 'Warehouse', icon: Warehouse },
+  { id: 'vehicles', label: 'Vehicles', singular: 'Vehicle', icon: Truck },
+];
+
+const LOOKUP_TABS: Array<{
+  id: Exclude<MasterTab, 'customers' | 'retailers' | 'suppliers' | 'warehouses' | 'vehicles'>;
+  label: string;
+  singular: string;
+  category: ProductOptionCategory;
+}> = [
+  { id: 'mushak-types', label: 'Mushak Types', singular: 'Mushak Type', category: 'Mushak Product Type' },
+  { id: 'uom', label: 'Units of Measure', singular: 'Unit', category: 'Unit of Measure' },
+  { id: 'materials', label: 'Materials', singular: 'Material', category: 'Material / Substrate' },
+  { id: 'payment-terms', label: 'Payment Terms', singular: 'Payment Term', category: 'Payment Term' },
+  { id: 'shipping-terms', label: 'Shipping Terms', singular: 'Shipping Term', category: 'Shipping Term' },
+  { id: 'shipping-modes', label: 'Shipping Modes', singular: 'Shipping Mode', category: 'Shipping Mode' },
+  { id: 'product-options', label: 'Label & Fold Types', singular: 'Option', category: 'Label / Product Type' },
+];
+
+function SegmentedStatusFilter<T extends string>({
+  value,
+  onChange,
+  options,
+}: {
+  value: T;
+  onChange: (next: T) => void;
+  options: Array<{ value: T; label: string; count: number }>;
+}) {
+  return (
+    <div className="inline-flex items-center gap-0.5 rounded-lg bg-[#F1F5F9] p-1 border border-[#E2E8F0]">
+      {options.map((opt) => {
+        const active = value === opt.value;
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            onClick={() => onChange(opt.value)}
+            className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+              active
+                ? 'bg-white text-[#0F172A] shadow-xs font-semibold'
+                : 'text-[#64748B] hover:text-[#0F172A]'
+            }`}
+          >
+            <span>{opt.label}</span>
+            <span className="ml-1 font-mono-tabular text-[11px] opacity-70">{opt.count}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 export const MasterDataView: React.FC = () => {
   const {
@@ -55,6 +126,16 @@ export const MasterDataView: React.FC = () => {
   } = useErp();
 
   const [tab, setTab] = useState<MasterTab>('customers');
+  const [formOpen, setFormOpen] = useState(true);
+
+  // Filter states for directory tables
+  const [customerStatusFilter, setCustomerStatusFilter] = useState<'ALL' | 'Active' | 'Inactive'>('ALL');
+  const [retailerStatusFilter, setRetailerStatusFilter] = useState<'ALL' | 'Active' | 'Inactive'>('ALL');
+  const [supplierStatusFilter, setSupplierStatusFilter] = useState<
+    'ALL' | SupplierMaster['approvalStatus']
+  >('ALL');
+  const [warehouseStatusFilter, setWarehouseStatusFilter] = useState<'ALL' | 'Active' | 'Inactive'>('ALL');
+  const [vehicleStatusFilter, setVehicleStatusFilter] = useState<'ALL' | VehicleMaster['status']>('ALL');
 
   // Customer form state
   const [editingCustomerId, setEditingCustomerId] = useState<string | null>(null);
@@ -119,6 +200,18 @@ export const MasterDataView: React.FC = () => {
     status: 'Active',
   });
 
+  // Vehicle form state
+  const [editingVehicleId, setEditingVehicleId] = useState<string | null>(null);
+  const [vForm, setVForm] = useState<Omit<VehicleMaster, 'id' | 'vehicleCode'>>({
+    vehicleNumber: '',
+    vehicleType: 'Covered Van',
+    capacityKg: 3000,
+    driverName: '',
+    driverPhone: '',
+    ownershipType: 'Company Owned',
+    status: 'Available',
+  });
+
   const nextCustomerCode = useMemo(
     () => getNextCustomerCode(state.settings.customers),
     [state.settings.customers]
@@ -131,6 +224,31 @@ export const MasterDataView: React.FC = () => {
     () => getNextSupplierCode(state.supplierMasters),
     [state.supplierMasters]
   );
+  const nextVehicleCode = useMemo(
+    () => `VEH-${String(state.vehicles.length + 1).padStart(2, '0')}`,
+    [state.vehicles.length]
+  );
+
+  // Reset edit states cleanly
+  const resetCustomerForm = () => {
+    setEditingCustomerId(null);
+    setCustForm({
+      name: '',
+      billingAddress: '',
+      deliveryAddress: '',
+      city: 'Dhaka',
+      contactPerson: '',
+      phone: '',
+      email: '',
+      tinNo: '',
+      binNo: '',
+      paymentTerms: 'LC at 30 Days Sight from Delivery Date',
+      creditLimitUsd: 50000,
+      currency: 'USD',
+      status: 'Active',
+      remarks: '',
+    });
+  };
 
   // Customer Handlers
   const handleSaveCustomer = (e: React.FormEvent) => {
@@ -156,23 +274,7 @@ export const MasterDataView: React.FC = () => {
         : `Created customer ${payload.name} (${payload.customerCode}).`,
       'success'
     );
-    setEditingCustomerId(null);
-    setCustForm({
-      name: '',
-      billingAddress: '',
-      deliveryAddress: '',
-      city: 'Dhaka',
-      contactPerson: '',
-      phone: '',
-      email: '',
-      tinNo: '',
-      binNo: '',
-      paymentTerms: 'LC at 30 Days Sight from Delivery Date',
-      creditLimitUsd: 50000,
-      currency: 'USD',
-      status: 'Active',
-      remarks: '',
-    });
+    resetCustomerForm();
   };
 
   const handleDeleteCustomer = (c: CustomerMaster) => {
@@ -182,7 +284,10 @@ export const MasterDataView: React.FC = () => {
     }
     const hasPI = state.customerPIs.some((p) => p.customerName === c.name);
     if (hasPI) {
-      notify(`Cannot delete ${c.name}: linked Proforma Invoices exist. Set status to Inactive instead.`, 'error');
+      notify(
+        `Cannot delete ${c.name}: linked Proforma Invoices exist. Set status to Inactive instead.`,
+        'error'
+      );
       return;
     }
     deleteCustomerMaster(c.id);
@@ -288,23 +393,7 @@ export const MasterDataView: React.FC = () => {
     });
   };
 
-  // Vehicle form state & handlers
-  const [editingVehicleId, setEditingVehicleId] = useState<string | null>(null);
-  const [vForm, setVForm] = useState<Omit<VehicleMaster, 'id' | 'vehicleCode'>>({
-    vehicleNumber: '',
-    vehicleType: 'Covered Van',
-    capacityKg: 3000,
-    driverName: '',
-    driverPhone: '',
-    ownershipType: 'Company Owned',
-    status: 'Available',
-  });
-
-  const nextVehicleCode = useMemo(
-    () => `VEH-${String(state.vehicles.length + 1).padStart(2, '0')}`,
-    [state.vehicles.length]
-  );
-
+  // Vehicle Handlers
   const handleSaveVehicle = (e: React.FormEvent) => {
     e.preventDefault();
     if (!can(editingVehicleId ? 'Edit' : 'Create')) {
@@ -324,7 +413,10 @@ export const MasterDataView: React.FC = () => {
       vehicleCode: existing?.vehicleCode || nextVehicleCode,
     };
     upsertVehicle(payload);
-    notify(editingVehicleId ? `Updated vehicle ${trimmedNum}.` : `Registered vehicle ${trimmedNum}.`, 'success');
+    notify(
+      editingVehicleId ? `Updated vehicle ${trimmedNum}.` : `Registered vehicle ${trimmedNum}.`,
+      'success'
+    );
     setEditingVehicleId(null);
     setVForm({
       vehicleNumber: '',
@@ -337,96 +429,33 @@ export const MasterDataView: React.FC = () => {
     });
   };
 
-  const vehicleCols: DataColumn<VehicleMaster>[] = [
-    {
-      key: 'code',
-      header: 'Code & Reg No',
-      sortValue: (v) => v.vehicleNumber,
-      render: (v) => (
-        <div>
-          <p className="font-bold text-[#9E1B32]">{v.vehicleNumber}</p>
-          <p className="text-[11px] text-[#64748B] font-mono-tabular">{v.vehicleCode}</p>
-        </div>
-      ),
-    },
-    {
-      key: 'type',
-      header: 'Type & Ownership',
-      sortValue: (v) => v.vehicleType,
-      render: (v) => (
-        <div>
-          <p className="font-medium text-[#0F172A]">{v.vehicleType}</p>
-          <p className="text-[11px] text-[#64748B]">{v.ownershipType}</p>
-        </div>
-      ),
-    },
-    {
-      key: 'driver',
-      header: 'Driver Name & Phone',
-      render: (v) => (
-        <div className="text-xs">
-          <p className="font-medium text-[#0F172A]">{v.driverName || '-'}</p>
-          <p className="text-[11px] text-[#64748B] font-mono-tabular">{v.driverPhone || '-'}</p>
-        </div>
-      ),
-    },
-    {
-      key: 'capacity',
-      header: 'Capacity',
-      align: 'right',
-      sortValue: (v) => v.capacityKg,
-      render: (v) => <span className="font-mono-tabular font-semibold">{formatNumber(v.capacityKg)} Kg</span>,
-    },
-    {
-      key: 'status',
-      header: 'Status',
-      render: (v) => <StatusBadge label={v.status} tone={v.status === 'Available' ? 'success' : 'neutral'} />,
-    },
-    {
-      key: 'actions',
-      header: 'Actions',
-      align: 'right',
-      render: (v) => (
-        <div className="inline-flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => {
-              setEditingVehicleId(v.id);
-              setVForm({
-                vehicleNumber: v.vehicleNumber,
-                vehicleType: v.vehicleType,
-                capacityKg: v.capacityKg,
-                driverName: v.driverName,
-                driverPhone: v.driverPhone,
-                ownershipType: v.ownershipType,
-                status: v.status,
-              });
-            }}
-            className="rounded px-2 py-1 text-xs font-medium text-[#334155] border border-[#CBD5E1] hover:bg-[#F1F5F9]"
-          >
-            Edit
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const hasChallan = state.deliveryChallans.some((c) => c.vehicleNo.trim().toUpperCase() === v.vehicleNumber.trim().toUpperCase());
-              if (hasChallan) {
-                notify(`Cannot delete vehicle ${v.vehicleNumber}: linked Delivery Challans exist.`, 'error');
-                return;
-              }
-              deleteVehicle(v.id);
-              notify(`Removed vehicle ${v.vehicleNumber}.`, 'info');
-            }}
-            className="rounded p-1.5 text-[#64748B] hover:text-[#9E1B32] hover:bg-[#F9EBEE]"
-            title="Delete Vehicle"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      ),
-    },
-  ];
+  // Filtered datasets
+  const filteredCustomers = useMemo(() => {
+    if (customerStatusFilter === 'ALL') return state.settings.customers;
+    return state.settings.customers.filter((c) => c.status === customerStatusFilter);
+  }, [state.settings.customers, customerStatusFilter]);
 
+  const filteredRetailers = useMemo(() => {
+    if (retailerStatusFilter === 'ALL') return state.retailerMasters;
+    return state.retailerMasters.filter((r) => r.status === retailerStatusFilter);
+  }, [state.retailerMasters, retailerStatusFilter]);
+
+  const filteredSuppliers = useMemo(() => {
+    if (supplierStatusFilter === 'ALL') return state.supplierMasters;
+    return state.supplierMasters.filter((s) => s.approvalStatus === supplierStatusFilter);
+  }, [state.supplierMasters, supplierStatusFilter]);
+
+  const filteredWarehouses = useMemo(() => {
+    if (warehouseStatusFilter === 'ALL') return state.warehouses;
+    return state.warehouses.filter((w) => w.status === warehouseStatusFilter);
+  }, [state.warehouses, warehouseStatusFilter]);
+
+  const filteredVehicles = useMemo(() => {
+    if (vehicleStatusFilter === 'ALL') return state.vehicles;
+    return state.vehicles.filter((v) => v.status === vehicleStatusFilter);
+  }, [state.vehicles, vehicleStatusFilter]);
+
+  // Table Columns
   const customerCols: DataColumn<CustomerMaster>[] = [
     {
       key: 'code',
@@ -436,28 +465,30 @@ export const MasterDataView: React.FC = () => {
     },
     {
       key: 'name',
-      header: 'Customer Name',
+      header: 'Customer / Factory',
       sortValue: (r) => r.name,
       render: (r) => (
         <div>
           <p className="font-semibold text-[#0F172A]">{r.name}</p>
-          <p className="text-[11px] text-[#64748B] truncate max-w-[240px]">{r.billingAddress}</p>
+          <p className="text-[11px] text-[#64748B] truncate max-w-[260px]">
+            {r.billingAddress || 'No billing address on file'}
+          </p>
         </div>
       ),
     },
     {
       key: 'city',
-      header: 'City',
+      header: 'Zone / City',
       sortValue: (r) => r.city,
-      render: (r) => <span>{r.city}</span>,
+      render: (r) => <span className="text-xs text-[#334155]">{r.city || '—'}</span>,
     },
     {
       key: 'contact',
       header: 'Contact',
       render: (r) => (
         <div className="text-xs">
-          <p className="font-medium text-[#0F172A]">{r.contactPerson || '-'}</p>
-          <p className="text-[#64748B]">{r.phone}</p>
+          <p className="font-medium text-[#0F172A]">{r.contactPerson || '—'}</p>
+          <p className="text-[11px] text-[#64748B] font-mono-tabular">{r.phone || r.email || '—'}</p>
         </div>
       ),
     },
@@ -465,9 +496,9 @@ export const MasterDataView: React.FC = () => {
       key: 'bin',
       header: 'BIN / TIN',
       render: (r) => (
-        <div className="text-[11px] font-mono-tabular">
-          <p>BIN: {r.binNo || '-'}</p>
-          <p className="text-[#64748B]">TIN: {r.tinNo || '-'}</p>
+        <div className="text-[11px] font-mono-tabular text-[#334155]">
+          <p>BIN: {r.binNo || '—'}</p>
+          <p className="text-[#64748B]">TIN: {r.tinNo || '—'}</p>
         </div>
       ),
     },
@@ -476,7 +507,11 @@ export const MasterDataView: React.FC = () => {
       header: 'Credit Limit',
       align: 'right',
       sortValue: (r) => r.creditLimitUsd,
-      render: (r) => <span className="font-mono-tabular font-semibold">{formatCurrencyUsd(r.creditLimitUsd, 0)}</span>,
+      render: (r) => (
+        <span className="font-mono-tabular font-semibold text-[#0F172A]">
+          {formatCurrencyUsd(r.creditLimitUsd, 0)}
+        </span>
+      ),
     },
     {
       key: 'status',
@@ -492,6 +527,7 @@ export const MasterDataView: React.FC = () => {
           <button
             type="button"
             onClick={() => {
+              setFormOpen(true);
               setEditingCustomerId(r.id);
               setCustForm({
                 name: r.name,
@@ -509,15 +545,16 @@ export const MasterDataView: React.FC = () => {
                 status: r.status,
                 remarks: r.remarks || '',
               });
+              window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
-            className="rounded px-2 py-1 text-xs font-medium text-[#334155] border border-[#CBD5E1] hover:bg-[#F1F5F9]"
+            className="rounded-md px-2.5 py-1 text-xs font-medium text-[#334155] border border-[#E2E8F0] hover:bg-[#F8FAFC] hover:border-[#CBD5E1] transition-colors cursor-pointer"
           >
             Edit
           </button>
           <button
             type="button"
             onClick={() => handleDeleteCustomer(r)}
-            className="rounded p-1.5 text-[#64748B] hover:text-[#9E1B32] hover:bg-[#F9EBEE]"
+            className="rounded-md p-1.5 text-[#64748B] hover:text-[#DC2626] hover:bg-[#FEF2F2] transition-colors cursor-pointer"
             title="Delete Customer"
           >
             <Trash2 className="h-3.5 w-3.5" />
@@ -544,12 +581,12 @@ export const MasterDataView: React.FC = () => {
       key: 'country',
       header: 'Origin Country',
       sortValue: (r) => r.country,
-      render: (r) => <span>{r.country}</span>,
+      render: (r) => <span className="text-xs text-[#334155]">{r.country || '—'}</span>,
     },
     {
       key: 'brand',
       header: 'Brand / Program Reference',
-      render: (r) => <span className="text-xs text-[#475569]">{r.brandReference || '-'}</span>,
+      render: (r) => <span className="text-xs text-[#475569]">{r.brandReference || '—'}</span>,
     },
     {
       key: 'status',
@@ -565,6 +602,7 @@ export const MasterDataView: React.FC = () => {
           <button
             type="button"
             onClick={() => {
+              setFormOpen(true);
               setEditingRetailerId(r.id);
               setRetForm({
                 retailerCode: r.retailerCode,
@@ -574,8 +612,9 @@ export const MasterDataView: React.FC = () => {
                 status: r.status,
                 remarks: r.remarks || '',
               });
+              window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
-            className="rounded px-2 py-1 text-xs font-medium text-[#334155] border border-[#CBD5E1] hover:bg-[#F1F5F9]"
+            className="rounded-md px-2.5 py-1 text-xs font-medium text-[#334155] border border-[#E2E8F0] hover:bg-[#F8FAFC] hover:border-[#CBD5E1] transition-colors cursor-pointer"
           >
             Edit
           </button>
@@ -585,7 +624,7 @@ export const MasterDataView: React.FC = () => {
               deleteRetailerMaster(r.id);
               notify(`Removed retailer ${r.name}.`, 'info');
             }}
-            className="rounded p-1.5 text-[#64748B] hover:text-[#9E1B32] hover:bg-[#F9EBEE]"
+            className="rounded-md p-1.5 text-[#64748B] hover:text-[#DC2626] hover:bg-[#FEF2F2] transition-colors cursor-pointer"
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
@@ -608,7 +647,7 @@ export const MasterDataView: React.FC = () => {
       render: (r) => (
         <div>
           <p className="font-semibold text-[#0F172A]">{r.name}</p>
-          <p className="text-[11px] text-[#64748B] truncate max-w-[230px]">{r.address}</p>
+          <p className="text-[11px] text-[#64748B] truncate max-w-[230px]">{r.address || '—'}</p>
         </div>
       ),
     },
@@ -617,8 +656,10 @@ export const MasterDataView: React.FC = () => {
       header: 'Contact & Email',
       render: (r) => (
         <div className="text-xs">
-          <p className="font-medium">{r.contactPerson} · {r.phone}</p>
-          <p className="text-[#64748B]">{r.email}</p>
+          <p className="font-medium text-[#0F172A]">
+            {r.contactPerson || '—'} {r.phone ? `· ${r.phone}` : ''}
+          </p>
+          <p className="text-[#64748B]">{r.email || '—'}</p>
         </div>
       ),
     },
@@ -628,7 +669,7 @@ export const MasterDataView: React.FC = () => {
       render: (r) => (
         <div className="text-[11px]">
           <p className="font-medium text-[#0F172A]">{r.bankName}</p>
-          <p className="font-mono-tabular text-[#64748B]">A/C: {r.bankAccount || '-'}</p>
+          <p className="font-mono-tabular text-[#64748B]">A/C: {r.bankAccount || '—'}</p>
         </div>
       ),
     },
@@ -637,7 +678,7 @@ export const MasterDataView: React.FC = () => {
       header: 'Lead Time',
       align: 'right',
       sortValue: (r) => r.leadTimeWd,
-      render: (r) => <span className="font-mono-tabular">{r.leadTimeWd} WD</span>,
+      render: (r) => <span className="font-mono-tabular text-xs">{r.leadTimeWd} WD</span>,
     },
     {
       key: 'rating',
@@ -660,6 +701,7 @@ export const MasterDataView: React.FC = () => {
           <button
             type="button"
             onClick={() => {
+              setFormOpen(true);
               setEditingSupplierId(r.id);
               setSupForm({
                 name: r.name,
@@ -680,8 +722,9 @@ export const MasterDataView: React.FC = () => {
                 approvalStatus: r.approvalStatus,
                 remarks: r.remarks || '',
               });
+              window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
-            className="rounded px-2 py-1 text-xs font-medium text-[#334155] border border-[#CBD5E1] hover:bg-[#F1F5F9]"
+            className="rounded-md px-2.5 py-1 text-xs font-medium text-[#334155] border border-[#E2E8F0] hover:bg-[#F8FAFC] hover:border-[#CBD5E1] transition-colors cursor-pointer"
           >
             Edit
           </button>
@@ -696,7 +739,7 @@ export const MasterDataView: React.FC = () => {
               deleteSupplierMaster(r.id);
               notify(`Removed supplier ${r.name}.`, 'info');
             }}
-            className="rounded p-1.5 text-[#64748B] hover:text-[#9E1B32] hover:bg-[#F9EBEE]"
+            className="rounded-md p-1.5 text-[#64748B] hover:text-[#DC2626] hover:bg-[#FEF2F2] transition-colors cursor-pointer"
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
@@ -719,7 +762,7 @@ export const MasterDataView: React.FC = () => {
       render: (r) => (
         <div>
           <p className="font-semibold text-[#0F172A]">{r.name}</p>
-          <p className="text-[11px] text-[#64748B]">{r.address}</p>
+          <p className="text-[11px] text-[#64748B]">{r.address || '—'}</p>
         </div>
       ),
     },
@@ -731,7 +774,7 @@ export const MasterDataView: React.FC = () => {
     {
       key: 'manager',
       header: 'Store In-Charge',
-      render: (r) => <span className="text-xs font-medium">{r.managerName}</span>,
+      render: (r) => <span className="text-xs font-medium">{r.managerName || '—'}</span>,
     },
     {
       key: 'status',
@@ -747,6 +790,7 @@ export const MasterDataView: React.FC = () => {
           <button
             type="button"
             onClick={() => {
+              setFormOpen(true);
               setEditingWhId(r.id);
               setWhForm({
                 code: r.code,
@@ -756,8 +800,9 @@ export const MasterDataView: React.FC = () => {
                 managerName: r.managerName,
                 status: r.status,
               });
+              window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
-            className="rounded px-2 py-1 text-xs font-medium text-[#334155] border border-[#CBD5E1] hover:bg-[#F1F5F9]"
+            className="rounded-md px-2.5 py-1 text-xs font-medium text-[#334155] border border-[#E2E8F0] hover:bg-[#F8FAFC] hover:border-[#CBD5E1] transition-colors cursor-pointer"
           >
             Edit
           </button>
@@ -767,7 +812,7 @@ export const MasterDataView: React.FC = () => {
               deleteWarehouse(r.id);
               notify(`Removed warehouse ${r.name}.`, 'info');
             }}
-            className="rounded p-1.5 text-[#64748B] hover:text-[#9E1B32] hover:bg-[#F9EBEE]"
+            className="rounded-md p-1.5 text-[#64748B] hover:text-[#DC2626] hover:bg-[#FEF2F2] transition-colors cursor-pointer"
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
@@ -776,110 +821,376 @@ export const MasterDataView: React.FC = () => {
     },
   ];
 
+  const vehicleCols: DataColumn<VehicleMaster>[] = [
+    {
+      key: 'code',
+      header: 'Code & Reg No',
+      sortValue: (v) => v.vehicleNumber,
+      render: (v) => (
+        <div>
+          <p className="font-semibold text-[#9E1B32] font-mono-tabular">{v.vehicleNumber}</p>
+          <p className="text-[11px] text-[#64748B] font-mono-tabular">{v.vehicleCode}</p>
+        </div>
+      ),
+    },
+    {
+      key: 'type',
+      header: 'Type & Ownership',
+      sortValue: (v) => v.vehicleType,
+      render: (v) => (
+        <div>
+          <p className="font-medium text-[#0F172A]">{v.vehicleType}</p>
+          <p className="text-[11px] text-[#64748B]">{v.ownershipType}</p>
+        </div>
+      ),
+    },
+    {
+      key: 'driver',
+      header: 'Driver Name & Phone',
+      render: (v) => (
+        <div className="text-xs">
+          <p className="font-medium text-[#0F172A]">{v.driverName || '—'}</p>
+          <p className="text-[11px] text-[#64748B] font-mono-tabular">{v.driverPhone || '—'}</p>
+        </div>
+      ),
+    },
+    {
+      key: 'capacity',
+      header: 'Capacity',
+      align: 'right',
+      sortValue: (v) => v.capacityKg,
+      render: (v) => <span className="font-mono-tabular font-semibold">{formatNumber(v.capacityKg)} Kg</span>,
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      render: (v) => (
+        <StatusBadge
+          label={v.status}
+          tone={v.status === 'Available' ? 'success' : v.status === 'On Trip' ? 'warning' : 'neutral'}
+        />
+      ),
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      align: 'right',
+      render: (v) => (
+        <div className="inline-flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              setFormOpen(true);
+              setEditingVehicleId(v.id);
+              setVForm({
+                vehicleNumber: v.vehicleNumber,
+                vehicleType: v.vehicleType,
+                capacityKg: v.capacityKg,
+                driverName: v.driverName,
+                driverPhone: v.driverPhone,
+                ownershipType: v.ownershipType,
+                status: v.status,
+              });
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className="rounded-md px-2.5 py-1 text-xs font-medium text-[#334155] border border-[#E2E8F0] hover:bg-[#F8FAFC] hover:border-[#CBD5E1] transition-colors cursor-pointer"
+          >
+            Edit
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const hasChallan = state.deliveryChallans.some(
+                (c) => c.vehicleNo.trim().toUpperCase() === v.vehicleNumber.trim().toUpperCase()
+              );
+              if (hasChallan) {
+                notify(`Cannot delete vehicle ${v.vehicleNumber}: linked Delivery Challans exist.`, 'error');
+                return;
+              }
+              deleteVehicle(v.id);
+              notify(`Removed vehicle ${v.vehicleNumber}.`, 'info');
+            }}
+            className="rounded-md p-1.5 text-[#64748B] hover:text-[#DC2626] hover:bg-[#FEF2F2] transition-colors cursor-pointer"
+            title="Delete Vehicle"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      ),
+    },
+  ];
+
+  const getTabCount = (tabId: MasterTab): number => {
+    switch (tabId) {
+      case 'customers':
+        return state.settings.customers.length;
+      case 'retailers':
+        return state.retailerMasters.length;
+      case 'suppliers':
+        return state.supplierMasters.length;
+      case 'warehouses':
+        return state.warehouses.length;
+      case 'vehicles':
+        return state.vehicles.length;
+      case 'mushak-types':
+        return state.productOptions.filter((o) => o.category === 'Mushak Product Type').length;
+      case 'uom':
+        return state.productOptions.filter((o) => o.category === 'Unit of Measure').length;
+      case 'materials':
+        return state.productOptions.filter((o) => o.category === 'Material / Substrate').length;
+      case 'payment-terms':
+        return state.productOptions.filter((o) => o.category === 'Payment Term').length;
+      case 'shipping-terms':
+        return state.productOptions.filter((o) => o.category === 'Shipping Term').length;
+      case 'shipping-modes':
+        return state.productOptions.filter((o) => o.category === 'Shipping Mode').length;
+      case 'product-options':
+        return state.productOptions.filter(
+          (o) => o.category === 'Label / Product Type' || o.category === 'Fold / Finish Type'
+        ).length;
+    }
+  };
+
+  const totalCoreEntities =
+    state.settings.customers.length +
+    state.retailerMasters.length +
+    state.supplierMasters.length +
+    state.warehouses.length +
+    state.vehicles.length;
+
+  const activeSingular =
+    PRIMARY_ENTITY_TABS.find((t) => t.id === tab)?.singular ||
+    LOOKUP_TABS.find((t) => t.id === tab)?.singular ||
+    'Record';
+
+  const activeLookupTab = LOOKUP_TABS.find((t) => t.id === tab);
   const inputCls = FORM_INPUT_CLS;
 
-  return (
-    <div className="space-y-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-[#0F172A] tracking-tight">
-            Enterprise Master Data Registry
-          </h1>
+  const renderFormShell = ({
+    title,
+    codeBadge,
+    syncNote,
+    submitLabel,
+    isEditing,
+    onCancelEdit,
+    onSubmit,
+    children,
+  }: {
+    title: string;
+    codeBadge?: string;
+    syncNote: string;
+    submitLabel: string;
+    isEditing: boolean;
+    onCancelEdit?: () => void;
+    onSubmit: (e: React.FormEvent) => void;
+    children: React.ReactNode;
+  }) => (
+    <section className="bg-white border border-[#E2E8F0] rounded-xl overflow-hidden">
+      <div className="px-4 sm:px-5 py-3 border-b border-[#E2E8F0] bg-[#F8FAFC] flex items-center justify-between gap-3">
+        <div className="min-w-0 flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+          <h2 className="text-sm font-semibold text-[#0F172A] truncate">{title}</h2>
+          {codeBadge && (
+            <>
+              <span className="text-[#CBD5E1]" aria-hidden="true">·</span>
+              <span className="text-xs font-mono-tabular font-medium text-[#64748B]">
+                {codeBadge}
+              </span>
+            </>
+          )}
         </div>
-        <div className="flex flex-wrap items-center gap-1.5 bg-white p-1 rounded-lg border border-[#E5E7EB]">
-          {(
-            [
-              { id: 'customers', label: `Customers (${state.settings.customers.length})`, icon: Building2 },
-              { id: 'retailers', label: `Retailers (${state.retailerMasters.length})`, icon: Store },
-              { id: 'suppliers', label: `Suppliers (${state.supplierMasters.length})`, icon: Factory },
-              { id: 'warehouses', label: `Warehouses (${state.warehouses.length})`, icon: Warehouse },
-              { id: 'vehicles', label: `Vehicles (${state.vehicles.length})`, icon: Truck },
-              {
-                id: 'mushak-types',
-                label: `Mushak Types (${state.productOptions.filter((o) => o.category === 'Mushak Product Type').length})`,
-                icon: Tags,
-              },
-              {
-                id: 'uom',
-                label: `Units of Measure (${state.productOptions.filter((o) => o.category === 'Unit of Measure').length})`,
-                icon: Tags,
-              },
-              {
-                id: 'materials',
-                label: `Materials (${state.productOptions.filter((o) => o.category === 'Material / Substrate').length})`,
-                icon: Tags,
-              },
-              {
-                id: 'payment-terms',
-                label: `Payment Terms (${state.productOptions.filter((o) => o.category === 'Payment Term').length})`,
-                icon: Tags,
-              },
-              {
-                id: 'shipping-terms',
-                label: `Shipping Terms (${state.productOptions.filter((o) => o.category === 'Shipping Term').length})`,
-                icon: Tags,
-              },
-              {
-                id: 'shipping-modes',
-                label: `Shipping Modes (${state.productOptions.filter((o) => o.category === 'Shipping Mode').length})`,
-                icon: Tags,
-              },
-              {
-                id: 'product-options',
-                label: `Label & Fold Types (${state.productOptions.filter((o) => o.category === 'Label / Product Type' || o.category === 'Fold / Finish Type').length})`,
-                icon: Tags,
-              },
-            ] as const
-          ).map((t) => {
-            const Icon = t.icon;
-            const active = tab === t.id;
+        <button
+          type="button"
+          onClick={() => setFormOpen((o) => !o)}
+          className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs font-medium text-[#475569] hover:text-[#0F172A] hover:bg-[#F8FAFC] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          {formOpen ? (
+            <>
+              <ChevronUp className="h-3.5 w-3.5" />
+              <span>Hide Form</span>
+            </>
+          ) : (
+            <>
+              <ChevronDown className="h-3.5 w-3.5" />
+              <span>Show Form</span>
+            </>
+          )}
+        </button>
+      </div>
+
+      {formOpen && (
+        <form onSubmit={onSubmit}>
+          <div className="p-4 sm:p-5">{children}</div>
+          <div className="px-4 sm:px-5 py-3 bg-[#F8FAFC] border-t border-[#E2E8F0] flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] text-[#64748B]">{syncNote}</span>
+            <div className="flex items-center gap-2 ml-auto">
+              {isEditing && onCancelEdit && (
+                <button
+                  type="button"
+                  onClick={onCancelEdit}
+                  className="h-9 px-3.5 rounded-lg border border-[#CBD5E1] bg-white text-xs font-medium text-[#334155] hover:bg-[#F1F5F9] transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  Cancel
+                </button>
+              )}
+              <button
+                type="submit"
+                className="h-9 px-4 rounded-lg bg-[#9E1B32] text-white text-xs font-semibold hover:bg-[#7D1527] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>{submitLabel}</span>
+              </button>
+            </div>
+          </div>
+        </form>
+      )}
+    </section>
+  );
+
+  return (
+    <div className="space-y-4">
+      {/* Clean Workspace Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-xl font-semibold text-[#0F172A] tracking-tight truncate">
+            Master Data Registry
+          </h1>
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#64748B]">
+            <span className="tabular-nums">{totalCoreEntities} core entities</span>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums">{state.productOptions.length} catalog &amp; trade lookups</span>
+            <span aria-hidden="true">·</span>
+            <span>Synced across PI, PO, GRN &amp; Dispatch</span>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setFormOpen((o) => !o)}
+          className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-lg px-4 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            formOpen
+              ? 'border border-[#CBD5E1] bg-white text-[#334155] hover:bg-[#F8FAFC]'
+              : 'bg-[#9E1B32] text-white hover:bg-[#7D1527]'
+          }`}
+        >
+          {formOpen ? (
+            <>
+              <ChevronUp className="h-3.5 w-3.5" />
+              <span>Collapse Entry Form</span>
+            </>
+          ) : (
+            <>
+              <Plus className="h-3.5 w-3.5" />
+              <span>New {activeSingular}</span>
+            </>
+          )}
+        </button>
+      </div>
+
+      {/* Two-Tier Structured Workspace Navigation */}
+      <div className="bg-white border border-[#E2E8F0] rounded-xl overflow-hidden">
+        {/* Tier 1: Core Master Entities */}
+        <div className="px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-[#F1F5F9] p-1">
+            {PRIMARY_ENTITY_TABS.map((t) => {
+              const Icon = t.icon;
+              const active = tab === t.id;
+              const count = getTabCount(t.id);
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setTab(t.id)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs transition-all whitespace-nowrap cursor-pointer ${
+                    active
+                      ? 'bg-white text-[#0F172A] font-semibold shadow-xs'
+                      : 'text-[#475569] font-medium hover:text-[#0F172A]'
+                  }`}
+                >
+                  <Icon className={`h-3.5 w-3.5 ${active ? 'text-[#9E1B32]' : 'text-[#64748B]'}`} />
+                  <span>{t.label}</span>
+                  <span
+                    className={`font-mono-tabular text-[11px] ${
+                      active ? 'text-[#9E1B32] font-semibold' : 'text-[#94A3B8]'
+                    }`}
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <span className="hidden xl:inline text-[11px] font-medium text-[#64748B] px-1">
+            Click column headers to sort · Drag headers to reorder
+          </span>
+        </div>
+
+        {/* Tier 2: Trade & Catalog Lookups */}
+        <div className="px-3 py-1.5 border-t border-[#F1F5F9] bg-[#FAFAFA] flex items-center gap-1 overflow-x-auto">
+          <span className="text-[11px] font-medium text-[#64748B] pr-2 shrink-0 whitespace-nowrap">
+            Lookups
+          </span>
+          <span className="h-3.5 w-px bg-[#E2E8F0] mr-1 shrink-0" aria-hidden="true" />
+          {LOOKUP_TABS.map((lt) => {
+            const active = tab === lt.id;
+            const count = getTabCount(lt.id);
             return (
               <button
-                key={t.id}
+                key={lt.id}
                 type="button"
-                onClick={() => setTab(t.id)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                onClick={() => setTab(lt.id)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   active
-                    ? 'bg-[#9E1B32] text-white'
-                    : 'text-[#475569] hover:bg-[#F1F5F9]'
+                    ? 'bg-[#F9EBEE] text-[#9E1B32] font-semibold'
+                    : 'text-[#64748B] font-medium hover:text-[#0F172A] hover:bg-white'
                 }`}
               >
-                <Icon className="h-3.5 w-3.5" />
-                <span>{t.label}</span>
+                <span>{lt.label}</span>
+                <span className="font-mono-tabular text-[11px] opacity-75">{count}</span>
               </button>
             );
           })}
         </div>
       </div>
 
+      {/* CUSTOMERS TAB */}
       {tab === 'customers' && (
         <ArrangeableBlockGrid
           layoutId="master-data:customers-sections"
-          gridClassName="space-y-2.5"
+          gridClassName="space-y-4"
           items={[
             {
               key: 'form',
-              title: 'Section 01 — Customer Master Form',
-              render: () => (
-                <MintSection
-                  stepNumber="01"
-                  title={
+              title: 'Customer Master Form',
+              render: () =>
+                renderFormShell({
+                  title: editingCustomerId
+                    ? `Editing Customer · ${custForm.name || 'Customer'}`
+                    : 'Register New Customer (Garment Factory / Buyer)',
+                  codeBadge: `Code: ${
                     editingCustomerId
-                      ? 'Edit Customer Master'
-                      : 'Register New Customer (Garment Factory / Buyer)'
-                  }
-                >
-                  <form onSubmit={handleSaveCustomer} className="space-y-3.5">
+                      ? state.settings.customers.find((c) => c.id === editingCustomerId)?.customerCode
+                      : nextCustomerCode
+                  }`,
+                  syncNote:
+                    'Customers appear immediately in Customer PI, Delivery Challan, and Commercial Invoice selectors.',
+                  submitLabel: editingCustomerId ? 'Update Customer' : 'Save Customer',
+                  isEditing: Boolean(editingCustomerId),
+                  onCancelEdit: resetCustomerForm,
+                  onSubmit: handleSaveCustomer,
+                  children: (
                     <ArrangeableFieldGrid
                       layoutId="master-data:customers-form"
-                      gridClassName="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5"
+                      gridClassName="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-4 gap-y-3"
                       items={[
                         {
                           key: 'name',
                           label: 'Customer Name *',
+                          className: 'sm:col-span-2',
                           render: () => (
                             <input
                               type="text"
+                              placeholder="e.g. Medlar Apparels Ltd."
                               value={custForm.name}
                               onChange={(e) => setCustForm({ ...custForm, name: e.target.value })}
                               className={inputCls}
@@ -892,10 +1203,30 @@ export const MasterDataView: React.FC = () => {
                           render: () => (
                             <input
                               type="text"
+                              placeholder="e.g. Savar, Dhaka"
                               value={custForm.city}
                               onChange={(e) => setCustForm({ ...custForm, city: e.target.value })}
                               className={inputCls}
                             />
+                          ),
+                        },
+                        {
+                          key: 'status',
+                          label: 'Status',
+                          render: () => (
+                            <select
+                              value={custForm.status}
+                              onChange={(e) =>
+                                setCustForm({
+                                  ...custForm,
+                                  status: e.target.value as 'Active' | 'Inactive',
+                                })
+                              }
+                              className={inputCls}
+                            >
+                              <option value="Active">Active</option>
+                              <option value="Inactive">Inactive</option>
+                            </select>
                           ),
                         },
                         {
@@ -904,6 +1235,7 @@ export const MasterDataView: React.FC = () => {
                           render: () => (
                             <input
                               type="text"
+                              placeholder="Merchandiser / Buyer rep"
                               value={custForm.contactPerson}
                               onChange={(e) =>
                                 setCustForm({ ...custForm, contactPerson: e.target.value })
@@ -915,18 +1247,21 @@ export const MasterDataView: React.FC = () => {
                         {
                           key: 'phoneEmail',
                           label: 'Phone & Email',
+                          className: 'sm:col-span-2',
                           render: () => (
-                            <div className="grid grid-cols-2 gap-1.5">
+                            <div className="grid grid-cols-2 gap-2">
                               <input
                                 type="text"
+                                placeholder="+880 17XX-XXXXXX"
                                 value={custForm.phone}
                                 onChange={(e) =>
                                   setCustForm({ ...custForm, phone: e.target.value })
                                 }
-                                className={inputCls}
+                                className={`${inputCls} font-mono-tabular`}
                               />
                               <input
                                 type="email"
+                                placeholder="merchandiser@factory.com"
                                 value={custForm.email}
                                 onChange={(e) =>
                                   setCustForm({ ...custForm, email: e.target.value })
@@ -937,66 +1272,13 @@ export const MasterDataView: React.FC = () => {
                           ),
                         },
                         {
-                          key: 'billingAddress',
-                          label: 'Billing Address',
-                          className: 'sm:col-span-2',
-                          render: () => (
-                            <input
-                              type="text"
-                              value={custForm.billingAddress}
-                              onChange={(e) =>
-                                setCustForm({ ...custForm, billingAddress: e.target.value })
-                              }
-                              className={inputCls}
-                            />
-                          ),
-                        },
-                        {
-                          key: 'deliveryAddress',
-                          label: 'Factory Delivery Address',
-                          className: 'sm:col-span-2',
-                          render: () => (
-                            <input
-                              type="text"
-                              value={custForm.deliveryAddress}
-                              onChange={(e) =>
-                                setCustForm({ ...custForm, deliveryAddress: e.target.value })
-                              }
-                              className={inputCls}
-                            />
-                          ),
-                        },
-                        {
-                          key: 'binNo',
-                          label: 'BIN No',
-                          render: () => (
-                            <input
-                              type="text"
-                              value={custForm.binNo}
-                              onChange={(e) => setCustForm({ ...custForm, binNo: e.target.value })}
-                              className={inputCls}
-                            />
-                          ),
-                        },
-                        {
-                          key: 'tinNo',
-                          label: 'TIN No',
-                          render: () => (
-                            <input
-                              type="text"
-                              value={custForm.tinNo}
-                              onChange={(e) => setCustForm({ ...custForm, tinNo: e.target.value })}
-                              className={inputCls}
-                            />
-                          ),
-                        },
-                        {
                           key: 'creditLimitCurrency',
-                          label: 'Credit Limit (USD) & Currency',
+                          label: 'Credit Limit & Currency',
                           render: () => (
                             <div className="grid grid-cols-3 gap-1.5">
                               <input
                                 type="number"
+                                placeholder="50000"
                                 value={custForm.creditLimitUsd}
                                 onChange={(e) =>
                                   setCustForm({
@@ -1023,31 +1305,71 @@ export const MasterDataView: React.FC = () => {
                           ),
                         },
                         {
-                          key: 'status',
-                          label: 'Status',
+                          key: 'billingAddress',
+                          label: 'Billing Address',
+                          className: 'sm:col-span-2',
                           render: () => (
-                            <select
-                              value={custForm.status}
+                            <input
+                              type="text"
+                              placeholder="Plot, road, industrial zone, billing city"
+                              value={custForm.billingAddress}
                               onChange={(e) =>
-                                setCustForm({
-                                  ...custForm,
-                                  status: e.target.value as 'Active' | 'Inactive',
-                                })
+                                setCustForm({ ...custForm, billingAddress: e.target.value })
                               }
                               className={inputCls}
-                            >
-                              <option value="Active">Active</option>
-                              <option value="Inactive">Inactive</option>
-                            </select>
+                            />
+                          ),
+                        },
+                        {
+                          key: 'deliveryAddress',
+                          label: 'Factory Delivery Address',
+                          className: 'sm:col-span-2',
+                          render: () => (
+                            <input
+                              type="text"
+                              placeholder="Factory gate / receiving store address"
+                              value={custForm.deliveryAddress}
+                              onChange={(e) =>
+                                setCustForm({ ...custForm, deliveryAddress: e.target.value })
+                              }
+                              className={inputCls}
+                            />
+                          ),
+                        },
+                        {
+                          key: 'binNo',
+                          label: 'BIN No',
+                          render: () => (
+                            <input
+                              type="text"
+                              placeholder="13-digit VAT BIN"
+                              value={custForm.binNo}
+                              onChange={(e) => setCustForm({ ...custForm, binNo: e.target.value })}
+                              className={`${inputCls} font-mono-tabular`}
+                            />
+                          ),
+                        },
+                        {
+                          key: 'tinNo',
+                          label: 'TIN No',
+                          render: () => (
+                            <input
+                              type="text"
+                              placeholder="12-digit e-TIN"
+                              value={custForm.tinNo}
+                              onChange={(e) => setCustForm({ ...custForm, tinNo: e.target.value })}
+                              className={`${inputCls} font-mono-tabular`}
+                            />
                           ),
                         },
                         {
                           key: 'paymentTerms',
                           label: 'Default Payment Terms',
-                          className: 'sm:col-span-2 lg:col-span-4',
+                          className: 'sm:col-span-2',
                           render: () => (
                             <input
                               type="text"
+                              placeholder="e.g. LC at 30 Days Sight from Delivery Date"
                               value={custForm.paymentTerms}
                               onChange={(e) =>
                                 setCustForm({ ...custForm, paymentTerms: e.target.value })
@@ -1058,28 +1380,8 @@ export const MasterDataView: React.FC = () => {
                         },
                       ]}
                     />
-
-                    <div className="flex items-center justify-end gap-2">
-                      {editingCustomerId && (
-                        <button
-                          type="button"
-                          onClick={() => setEditingCustomerId(null)}
-                          className="h-9 px-3 rounded-lg border border-[#CBD5E1] text-xs font-semibold text-[#334155] hover:bg-white"
-                        >
-                          Cancel
-                        </button>
-                      )}
-                      <button
-                        type="submit"
-                        className="h-9 px-4 rounded-lg bg-[#9E1B32] text-white text-xs font-semibold hover:bg-[#7D1527] inline-flex items-center gap-1.5 whitespace-nowrap"
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                        <span>{editingCustomerId ? 'Update Customer' : 'Save Customer'}</span>
-                      </button>
-                    </div>
-                  </form>
-                </MintSection>
-              ),
+                  ),
+                }),
             },
             {
               key: 'table',
@@ -1087,7 +1389,7 @@ export const MasterDataView: React.FC = () => {
               render: () => (
                 <DataTable
                   tableId="customers"
-                  data={state.settings.customers}
+                  data={filteredCustomers}
                   columns={customerCols}
                   rowKey={(r) => r.id}
                   searchPlaceholder="Search customer code, name, city, BIN..."
@@ -1096,6 +1398,25 @@ export const MasterDataView: React.FC = () => {
                       .toLowerCase()
                       .includes(q)
                   }
+                  filterToolbar={
+                    <SegmentedStatusFilter
+                      value={customerStatusFilter}
+                      onChange={setCustomerStatusFilter}
+                      options={[
+                        { value: 'ALL', label: 'All', count: state.settings.customers.length },
+                        {
+                          value: 'Active',
+                          label: 'Active',
+                          count: state.settings.customers.filter((c) => c.status === 'Active').length,
+                        },
+                        {
+                          value: 'Inactive',
+                          label: 'Inactive',
+                          count: state.settings.customers.filter((c) => c.status === 'Inactive').length,
+                        },
+                      ]}
+                    />
+                  }
                 />
               ),
             },
@@ -1103,37 +1424,44 @@ export const MasterDataView: React.FC = () => {
         />
       )}
 
+      {/* RETAILERS TAB */}
       {tab === 'retailers' && (
         <ArrangeableBlockGrid
           layoutId="master-data:retailers-sections"
-          gridClassName="space-y-2.5"
+          gridClassName="space-y-4"
           items={[
             {
               key: 'form',
-              title: 'Section 02 — Retailer / Brand Form',
-              render: () => (
-                <MintSection
-                  stepNumber="02"
-                  title={
-                    editingRetailerId ? 'Edit Retailer / Buyer' : 'Register Global Retailer / Brand'
-                  }
-                  subtitle="Active retailers automatically sync with Artwork, Price Book, and PI dropdowns"
-                >
-                  <form onSubmit={handleSaveRetailer} className="space-y-3.5">
+              title: 'Retailer / Brand Form',
+              render: () =>
+                renderFormShell({
+                  title: editingRetailerId
+                    ? `Editing Retailer · ${retForm.name || 'Retailer'}`
+                    : 'Register Global Retailer / Brand',
+                  codeBadge: `Code: ${
+                    editingRetailerId ? retForm.retailerCode : nextRetailerCode
+                  }`,
+                  syncNote:
+                    'Active retailers sync automatically with Product Master, Price Book, and Proforma Invoice dropdowns.',
+                  submitLabel: editingRetailerId ? 'Update Retailer' : 'Add Retailer',
+                  isEditing: Boolean(editingRetailerId),
+                  onCancelEdit: () => setEditingRetailerId(null),
+                  onSubmit: handleSaveRetailer,
+                  children: (
                     <ArrangeableFieldGrid
                       layoutId="master-data:retailers-form"
-                      gridClassName="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5"
+                      gridClassName="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-x-4 gap-y-3"
                       items={[
                         {
                           key: 'retailerCode',
-                          label: 'Retailer Code (Auto)',
+                          label: 'Retailer Code',
                           render: () => (
                             <input
                               type="text"
                               readOnly
                               tabIndex={-1}
                               value={editingRetailerId ? retForm.retailerCode : nextRetailerCode}
-                              className={`${inputCls} font-mono-tabular bg-[#F8FAFC] text-[#475569] cursor-not-allowed`}
+                              className={`${inputCls} font-mono-tabular bg-[#F8FAFC] text-[#64748B] cursor-not-allowed`}
                             />
                           ),
                         },
@@ -1143,6 +1471,7 @@ export const MasterDataView: React.FC = () => {
                           render: () => (
                             <input
                               type="text"
+                              placeholder="e.g. JAJU / E-Land / SPAO"
                               value={retForm.name}
                               onChange={(e) => setRetForm({ ...retForm, name: e.target.value })}
                               className={inputCls}
@@ -1155,6 +1484,7 @@ export const MasterDataView: React.FC = () => {
                           render: () => (
                             <input
                               type="text"
+                              placeholder="e.g. South Korea / UK"
                               value={retForm.country}
                               onChange={(e) => setRetForm({ ...retForm, country: e.target.value })}
                               className={inputCls}
@@ -1167,6 +1497,7 @@ export const MasterDataView: React.FC = () => {
                           render: () => (
                             <input
                               type="text"
+                              placeholder="Division / trim standard"
                               value={retForm.brandReference}
                               onChange={(e) =>
                                 setRetForm({ ...retForm, brandReference: e.target.value })
@@ -1196,27 +1527,8 @@ export const MasterDataView: React.FC = () => {
                         },
                       ]}
                     />
-
-                    <div className="flex justify-end gap-2">
-                      {editingRetailerId && (
-                        <button
-                          type="button"
-                          onClick={() => setEditingRetailerId(null)}
-                          className="h-9 px-3 rounded-lg border border-[#CBD5E1] text-xs font-semibold text-[#334155] hover:bg-white"
-                        >
-                          Cancel
-                        </button>
-                      )}
-                      <button
-                        type="submit"
-                        className="h-9 px-4 rounded-lg bg-[#9E1B32] text-white text-xs font-semibold hover:bg-[#7D1527] whitespace-nowrap"
-                      >
-                        {editingRetailerId ? 'Update' : 'Add Retailer'}
-                      </button>
-                    </div>
-                  </form>
-                </MintSection>
-              ),
+                  ),
+                }),
             },
             {
               key: 'table',
@@ -1224,7 +1536,7 @@ export const MasterDataView: React.FC = () => {
               render: () => (
                 <DataTable
                   tableId="retailers"
-                  data={state.retailerMasters}
+                  data={filteredRetailers}
                   columns={retailerCols}
                   rowKey={(r) => r.id}
                   searchPlaceholder="Search retailer code, name, country..."
@@ -1233,6 +1545,25 @@ export const MasterDataView: React.FC = () => {
                       .toLowerCase()
                       .includes(q)
                   }
+                  filterToolbar={
+                    <SegmentedStatusFilter
+                      value={retailerStatusFilter}
+                      onChange={setRetailerStatusFilter}
+                      options={[
+                        { value: 'ALL', label: 'All', count: state.retailerMasters.length },
+                        {
+                          value: 'Active',
+                          label: 'Active',
+                          count: state.retailerMasters.filter((r) => r.status === 'Active').length,
+                        },
+                        {
+                          value: 'Inactive',
+                          label: 'Inactive',
+                          count: state.retailerMasters.filter((r) => r.status === 'Inactive').length,
+                        },
+                      ]}
+                    />
+                  }
                 />
               ),
             },
@@ -1240,54 +1571,46 @@ export const MasterDataView: React.FC = () => {
         />
       )}
 
+      {/* SUPPLIERS TAB */}
       {tab === 'suppliers' && (
         <ArrangeableBlockGrid
           layoutId="master-data:suppliers-sections"
-          gridClassName="space-y-2.5"
+          gridClassName="space-y-4"
           items={[
             {
               key: 'form',
-              title: 'Section 03 — Supplier Master Form',
-              render: () => (
-                <MintSection
-                  stepNumber="03"
-                  title={
-                    editingSupplierId
-                      ? 'Edit Supplier Master'
-                      : 'Register Approved Trims & Packaging Supplier'
-                  }
-                  subtitle={`Auto Supplier Code: ${
+              title: 'Supplier Master Form',
+              render: () =>
+                renderFormShell({
+                  title: editingSupplierId
+                    ? `Editing Supplier · ${supForm.name || 'Supplier'}`
+                    : 'Register Approved Trims & Packaging Supplier',
+                  codeBadge: `Code: ${
                     editingSupplierId
                       ? state.supplierMasters.find((s) => s.id === editingSupplierId)?.supplierCode
                       : nextSupplierCode
-                  }`}
-                >
-                  <form onSubmit={handleSaveSupplier} className="space-y-3.5">
+                  }`,
+                  syncNote:
+                    'Approved suppliers sync with Supplier Price Book, PO Issue, and BEFTN Payment Disbursement.',
+                  submitLabel: editingSupplierId ? 'Update Supplier' : 'Save Supplier',
+                  isEditing: Boolean(editingSupplierId),
+                  onCancelEdit: () => setEditingSupplierId(null),
+                  onSubmit: handleSaveSupplier,
+                  children: (
                     <ArrangeableFieldGrid
                       layoutId="master-data:suppliers-form"
-                      gridClassName="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5"
+                      gridClassName="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-4 gap-y-3"
                       items={[
                         {
                           key: 'name',
                           label: 'Supplier Name *',
-                          render: () => (
-                            <input
-                              type="text"
-                              value={supForm.name}
-                              onChange={(e) => setSupForm({ ...supForm, name: e.target.value })}
-                              className={inputCls}
-                            />
-                          ),
-                        },
-                        {
-                          key: 'address',
-                          label: 'Factory / Office Address',
                           className: 'sm:col-span-2',
                           render: () => (
                             <input
                               type="text"
-                              value={supForm.address}
-                              onChange={(e) => setSupForm({ ...supForm, address: e.target.value })}
+                              placeholder="e.g. Bengal Trims & Labels Ltd."
+                              value={supForm.name}
+                              onChange={(e) => setSupForm({ ...supForm, name: e.target.value })}
                               className={inputCls}
                             />
                           ),
@@ -1313,122 +1636,6 @@ export const MasterDataView: React.FC = () => {
                           ),
                         },
                         {
-                          key: 'contactPhone',
-                          label: 'Contact Person & Phone',
-                          render: () => (
-                            <div className="grid grid-cols-2 gap-1.5">
-                              <input
-                                type="text"
-                                value={supForm.contactPerson}
-                                onChange={(e) =>
-                                  setSupForm({ ...supForm, contactPerson: e.target.value })
-                                }
-                                className={inputCls}
-                              />
-                              <input
-                                type="text"
-                                value={supForm.phone}
-                                onChange={(e) => setSupForm({ ...supForm, phone: e.target.value })}
-                                className={inputCls}
-                              />
-                            </div>
-                          ),
-                        },
-                        {
-                          key: 'email',
-                          label: 'Primary Email',
-                          render: () => (
-                            <input
-                              type="email"
-                              value={supForm.email}
-                              onChange={(e) => setSupForm({ ...supForm, email: e.target.value })}
-                              className={inputCls}
-                            />
-                          ),
-                        },
-                        {
-                          key: 'binTin',
-                          label: 'BIN & TIN',
-                          render: () => (
-                            <div className="grid grid-cols-2 gap-1.5">
-                              <input
-                                type="text"
-                                value={supForm.binNo}
-                                onChange={(e) => setSupForm({ ...supForm, binNo: e.target.value })}
-                                className={inputCls}
-                              />
-                              <input
-                                type="text"
-                                value={supForm.tinNo}
-                                onChange={(e) => setSupForm({ ...supForm, tinNo: e.target.value })}
-                                className={inputCls}
-                              />
-                            </div>
-                          ),
-                        },
-                        {
-                          key: 'bank',
-                          label: 'Bank Name & Account (BEFTN)',
-                          render: () => (
-                            <div className="grid grid-cols-2 gap-1.5">
-                              <input
-                                type="text"
-                                value={supForm.bankName}
-                                onChange={(e) =>
-                                  setSupForm({ ...supForm, bankName: e.target.value })
-                                }
-                                className={inputCls}
-                              />
-                              <input
-                                type="text"
-                                value={supForm.bankAccount}
-                                onChange={(e) =>
-                                  setSupForm({ ...supForm, bankAccount: e.target.value })
-                                }
-                                className={inputCls}
-                              />
-                            </div>
-                          ),
-                        },
-                        {
-                          key: 'routingLeadTime',
-                          label: 'Routing # & Lead Time (WD)',
-                          render: () => (
-                            <div className="grid grid-cols-2 gap-1.5">
-                              <input
-                                type="text"
-                                value={supForm.routingNumber}
-                                onChange={(e) =>
-                                  setSupForm({ ...supForm, routingNumber: e.target.value })
-                                }
-                                className={inputCls}
-                              />
-                              <input
-                                type="number"
-                                value={supForm.leadTimeWd}
-                                onChange={(e) =>
-                                  setSupForm({ ...supForm, leadTimeWd: Number(e.target.value) })
-                                }
-                                className={`${inputCls} font-mono-tabular`}
-                              />
-                            </div>
-                          ),
-                        },
-                        {
-                          key: 'paymentTerms',
-                          label: 'Payment Terms',
-                          render: () => (
-                            <input
-                              type="text"
-                              value={supForm.paymentTerms}
-                              onChange={(e) =>
-                                setSupForm({ ...supForm, paymentTerms: e.target.value })
-                              }
-                              className={inputCls}
-                            />
-                          ),
-                        },
-                        {
                           key: 'rating',
                           label: 'Rating (1 - 5)',
                           render: () => (
@@ -1445,29 +1652,154 @@ export const MasterDataView: React.FC = () => {
                             />
                           ),
                         },
+                        {
+                          key: 'contactPhone',
+                          label: 'Contact Person & Phone',
+                          className: 'sm:col-span-2',
+                          render: () => (
+                            <div className="grid grid-cols-2 gap-2">
+                              <input
+                                type="text"
+                                placeholder="Sales / Account contact"
+                                value={supForm.contactPerson}
+                                onChange={(e) =>
+                                  setSupForm({ ...supForm, contactPerson: e.target.value })
+                                }
+                                className={inputCls}
+                              />
+                              <input
+                                type="text"
+                                placeholder="+880 17XX-XXXXXX"
+                                value={supForm.phone}
+                                onChange={(e) => setSupForm({ ...supForm, phone: e.target.value })}
+                                className={`${inputCls} font-mono-tabular`}
+                              />
+                            </div>
+                          ),
+                        },
+                        {
+                          key: 'email',
+                          label: 'Primary Email',
+                          render: () => (
+                            <input
+                              type="email"
+                              placeholder="sales@supplier.com"
+                              value={supForm.email}
+                              onChange={(e) => setSupForm({ ...supForm, email: e.target.value })}
+                              className={inputCls}
+                            />
+                          ),
+                        },
+                        {
+                          key: 'routingLeadTime',
+                          label: 'Routing # & Lead Time (WD)',
+                          render: () => (
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <input
+                                type="text"
+                                placeholder="Routing No"
+                                value={supForm.routingNumber}
+                                onChange={(e) =>
+                                  setSupForm({ ...supForm, routingNumber: e.target.value })
+                                }
+                                className={`${inputCls} font-mono-tabular`}
+                              />
+                              <input
+                                type="number"
+                                placeholder="7"
+                                value={supForm.leadTimeWd}
+                                onChange={(e) =>
+                                  setSupForm({ ...supForm, leadTimeWd: Number(e.target.value) })
+                                }
+                                className={`${inputCls} font-mono-tabular`}
+                              />
+                            </div>
+                          ),
+                        },
+                        {
+                          key: 'address',
+                          label: 'Factory / Office Address',
+                          className: 'sm:col-span-2',
+                          render: () => (
+                            <input
+                              type="text"
+                              placeholder="Supplier factory / head office street address"
+                              value={supForm.address}
+                              onChange={(e) => setSupForm({ ...supForm, address: e.target.value })}
+                              className={inputCls}
+                            />
+                          ),
+                        },
+                        {
+                          key: 'binTin',
+                          label: 'BIN & TIN',
+                          className: 'sm:col-span-2',
+                          render: () => (
+                            <div className="grid grid-cols-2 gap-2">
+                              <input
+                                type="text"
+                                placeholder="BIN No"
+                                value={supForm.binNo}
+                                onChange={(e) => setSupForm({ ...supForm, binNo: e.target.value })}
+                                className={`${inputCls} font-mono-tabular`}
+                              />
+                              <input
+                                type="text"
+                                placeholder="TIN No"
+                                value={supForm.tinNo}
+                                onChange={(e) => setSupForm({ ...supForm, tinNo: e.target.value })}
+                                className={`${inputCls} font-mono-tabular`}
+                              />
+                            </div>
+                          ),
+                        },
+                        {
+                          key: 'bank',
+                          label: 'Bank Name & Account (BEFTN)',
+                          className: 'sm:col-span-2',
+                          render: () => (
+                            <div className="grid grid-cols-2 gap-2">
+                              <input
+                                type="text"
+                                placeholder="Bank & Branch"
+                                value={supForm.bankName}
+                                onChange={(e) =>
+                                  setSupForm({ ...supForm, bankName: e.target.value })
+                                }
+                                className={inputCls}
+                              />
+                              <input
+                                type="text"
+                                placeholder="Bank A/C Number"
+                                value={supForm.bankAccount}
+                                onChange={(e) =>
+                                  setSupForm({ ...supForm, bankAccount: e.target.value })
+                                }
+                                className={`${inputCls} font-mono-tabular`}
+                              />
+                            </div>
+                          ),
+                        },
+                        {
+                          key: 'paymentTerms',
+                          label: 'Payment Terms',
+                          className: 'sm:col-span-2',
+                          render: () => (
+                            <input
+                              type="text"
+                              placeholder="e.g. 30 Days Credit from Bill Submission"
+                              value={supForm.paymentTerms}
+                              onChange={(e) =>
+                                setSupForm({ ...supForm, paymentTerms: e.target.value })
+                              }
+                              className={inputCls}
+                            />
+                          ),
+                        },
                       ]}
                     />
-
-                    <div className="flex items-center justify-end gap-2">
-                      {editingSupplierId && (
-                        <button
-                          type="button"
-                          onClick={() => setEditingSupplierId(null)}
-                          className="h-9 px-3 rounded-lg border border-[#CBD5E1] text-xs font-semibold text-[#334155] hover:bg-white"
-                        >
-                          Cancel
-                        </button>
-                      )}
-                      <button
-                        type="submit"
-                        className="h-9 px-4 rounded-lg bg-[#9E1B32] text-white text-xs font-semibold hover:bg-[#7D1527] whitespace-nowrap"
-                      >
-                        {editingSupplierId ? 'Update Supplier' : 'Save Supplier'}
-                      </button>
-                    </div>
-                  </form>
-                </MintSection>
-              ),
+                  ),
+                }),
             },
             {
               key: 'table',
@@ -1475,7 +1807,7 @@ export const MasterDataView: React.FC = () => {
               render: () => (
                 <DataTable
                   tableId="suppliers"
-                  data={state.supplierMasters}
+                  data={filteredSuppliers}
                   columns={supplierCols}
                   rowKey={(r) => r.id}
                   searchPlaceholder="Search supplier code, name, bank, status..."
@@ -1484,6 +1816,34 @@ export const MasterDataView: React.FC = () => {
                       .toLowerCase()
                       .includes(q)
                   }
+                  filterToolbar={
+                    <SegmentedStatusFilter
+                      value={supplierStatusFilter}
+                      onChange={setSupplierStatusFilter}
+                      options={[
+                        { value: 'ALL', label: 'All', count: state.supplierMasters.length },
+                        {
+                          value: 'Approved',
+                          label: 'Approved',
+                          count: state.supplierMasters.filter((s) => s.approvalStatus === 'Approved')
+                            .length,
+                        },
+                        {
+                          value: 'Under Review',
+                          label: 'Review',
+                          count: state.supplierMasters.filter(
+                            (s) => s.approvalStatus === 'Under Review'
+                          ).length,
+                        },
+                        {
+                          value: 'Suspended',
+                          label: 'Suspended',
+                          count: state.supplierMasters.filter((s) => s.approvalStatus === 'Suspended')
+                            .length,
+                        },
+                      ]}
+                    />
+                  }
                 />
               ),
             },
@@ -1491,25 +1851,30 @@ export const MasterDataView: React.FC = () => {
         />
       )}
 
+      {/* WAREHOUSES TAB */}
       {tab === 'warehouses' && (
         <ArrangeableBlockGrid
           layoutId="master-data:warehouses-sections"
-          gridClassName="space-y-2.5"
+          gridClassName="space-y-4"
           items={[
             {
               key: 'form',
-              title: 'Section 04 — Warehouse Form',
-              render: () => (
-                <MintSection
-                  stepNumber="04"
-                  title={
-                    editingWhId ? 'Edit Warehouse Location' : 'Register Warehouse / Store Location'
-                  }
-                >
-                  <form onSubmit={handleSaveWarehouse} className="space-y-3.5">
+              title: 'Warehouse Form',
+              render: () =>
+                renderFormShell({
+                  title: editingWhId
+                    ? `Editing Warehouse · ${whForm.name || whForm.code}`
+                    : 'Register Warehouse / Store Location',
+                  syncNote:
+                    'Warehouses are available across Goods Receiving (GRN), Stock Ledger, and Dispatch.',
+                  submitLabel: editingWhId ? 'Update Warehouse' : 'Save Warehouse',
+                  isEditing: Boolean(editingWhId),
+                  onCancelEdit: () => setEditingWhId(null),
+                  onSubmit: handleSaveWarehouse,
+                  children: (
                     <ArrangeableFieldGrid
                       layoutId="master-data:warehouses-form"
-                      gridClassName="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5"
+                      gridClassName="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-x-4 gap-y-3"
                       items={[
                         {
                           key: 'code',
@@ -1517,9 +1882,10 @@ export const MasterDataView: React.FC = () => {
                           render: () => (
                             <input
                               type="text"
+                              placeholder="e.g. WH-DMR-01"
                               value={whForm.code}
                               onChange={(e) => setWhForm({ ...whForm, code: e.target.value })}
-                              className={inputCls}
+                              className={`${inputCls} font-mono-tabular uppercase`}
                             />
                           ),
                         },
@@ -1529,6 +1895,7 @@ export const MasterDataView: React.FC = () => {
                           render: () => (
                             <input
                               type="text"
+                              placeholder="e.g. Dhamrai Central Store"
                               value={whForm.name}
                               onChange={(e) => setWhForm({ ...whForm, name: e.target.value })}
                               className={inputCls}
@@ -1541,6 +1908,7 @@ export const MasterDataView: React.FC = () => {
                           render: () => (
                             <input
                               type="text"
+                              placeholder="Store / hub address"
                               value={whForm.address}
                               onChange={(e) => setWhForm({ ...whForm, address: e.target.value })}
                               className={inputCls}
@@ -1554,14 +1922,16 @@ export const MasterDataView: React.FC = () => {
                             <div className="grid grid-cols-2 gap-1.5">
                               <input
                                 type="text"
+                                placeholder="RACK-A1"
                                 value={whForm.locationRackDefault}
                                 onChange={(e) =>
                                   setWhForm({ ...whForm, locationRackDefault: e.target.value })
                                 }
-                                className={inputCls}
+                                className={`${inputCls} font-mono-tabular`}
                               />
                               <input
                                 type="text"
+                                placeholder="In-charge"
                                 value={whForm.managerName}
                                 onChange={(e) =>
                                   setWhForm({ ...whForm, managerName: e.target.value })
@@ -1592,27 +1962,8 @@ export const MasterDataView: React.FC = () => {
                         },
                       ]}
                     />
-
-                    <div className="flex justify-end gap-2">
-                      {editingWhId && (
-                        <button
-                          type="button"
-                          onClick={() => setEditingWhId(null)}
-                          className="h-9 px-3 rounded-lg border border-[#CBD5E1] text-xs font-semibold text-[#334155] hover:bg-white"
-                        >
-                          Cancel
-                        </button>
-                      )}
-                      <button
-                        type="submit"
-                        className="h-9 px-4 rounded-lg bg-[#9E1B32] text-white text-xs font-semibold hover:bg-[#7D1527] whitespace-nowrap"
-                      >
-                        {editingWhId ? 'Update' : 'Save'}
-                      </button>
-                    </div>
-                  </form>
-                </MintSection>
-              ),
+                  ),
+                }),
             },
             {
               key: 'table',
@@ -1620,14 +1971,31 @@ export const MasterDataView: React.FC = () => {
               render: () => (
                 <DataTable
                   tableId="warehouses"
-                  data={state.warehouses}
+                  data={filteredWarehouses}
                   columns={warehouseCols}
                   rowKey={(r) => r.id}
                   searchPlaceholder="Search warehouse code, name, manager..."
                   searchFilter={(r, q) =>
-                    `${r.code} ${r.name} ${r.address} ${r.managerName}`
-                      .toLowerCase()
-                      .includes(q)
+                    `${r.code} ${r.name} ${r.address} ${r.managerName}`.toLowerCase().includes(q)
+                  }
+                  filterToolbar={
+                    <SegmentedStatusFilter
+                      value={warehouseStatusFilter}
+                      onChange={setWarehouseStatusFilter}
+                      options={[
+                        { value: 'ALL', label: 'All', count: state.warehouses.length },
+                        {
+                          value: 'Active',
+                          label: 'Active',
+                          count: state.warehouses.filter((w) => w.status === 'Active').length,
+                        },
+                        {
+                          value: 'Inactive',
+                          label: 'Inactive',
+                          count: state.warehouses.filter((w) => w.status === 'Inactive').length,
+                        },
+                      ]}
+                    />
                   }
                 />
               ),
@@ -1636,24 +2004,35 @@ export const MasterDataView: React.FC = () => {
         />
       )}
 
+      {/* VEHICLES TAB */}
       {tab === 'vehicles' && (
         <ArrangeableBlockGrid
           layoutId="master-data:vehicles-sections"
-          gridClassName="space-y-2.5"
+          gridClassName="space-y-4"
           items={[
             {
               key: 'form',
-              title: 'Section 05 — Vehicle & Logistics Form',
-              render: () => (
-                <MintSection
-                  stepNumber="05"
-                  title={editingVehicleId ? 'Edit Vehicle / Van' : 'Register Delivery Vehicle & Driver'}
-                  subtitle={`Auto Vehicle Code: ${editingVehicleId ? state.vehicles.find(v => v.id === editingVehicleId)?.vehicleCode : nextVehicleCode}`}
-                >
-                  <form onSubmit={handleSaveVehicle} className="space-y-3.5">
+              title: 'Vehicle & Logistics Form',
+              render: () =>
+                renderFormShell({
+                  title: editingVehicleId
+                    ? `Editing Vehicle · ${vForm.vehicleNumber}`
+                    : 'Register Delivery Vehicle & Driver',
+                  codeBadge: `Code: ${
+                    editingVehicleId
+                      ? state.vehicles.find((v) => v.id === editingVehicleId)?.vehicleCode
+                      : nextVehicleCode
+                  }`,
+                  syncNote:
+                    'Vehicles auto-populate driver name & phone inside Delivery Challan & Gate Pass.',
+                  submitLabel: editingVehicleId ? 'Update Vehicle' : 'Register Vehicle',
+                  isEditing: Boolean(editingVehicleId),
+                  onCancelEdit: () => setEditingVehicleId(null),
+                  onSubmit: handleSaveVehicle,
+                  children: (
                     <ArrangeableFieldGrid
                       layoutId="master-data:vehicles-form"
-                      gridClassName="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5"
+                      gridClassName="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-x-4 gap-y-3"
                       items={[
                         {
                           key: 'vehicleNumber',
@@ -1694,8 +2073,11 @@ export const MasterDataView: React.FC = () => {
                           render: () => (
                             <input
                               type="number"
+                              placeholder="3000"
                               value={vForm.capacityKg}
-                              onChange={(e) => setVForm({ ...vForm, capacityKg: Number(e.target.value) })}
+                              onChange={(e) =>
+                                setVForm({ ...vForm, capacityKg: Number(e.target.value) })
+                              }
                               className={`${inputCls} font-mono-tabular`}
                             />
                           ),
@@ -1717,7 +2099,7 @@ export const MasterDataView: React.FC = () => {
                                 placeholder="Phone"
                                 value={vForm.driverPhone}
                                 onChange={(e) => setVForm({ ...vForm, driverPhone: e.target.value })}
-                                className={inputCls}
+                                className={`${inputCls} font-mono-tabular`}
                               />
                             </div>
                           ),
@@ -1759,28 +2141,8 @@ export const MasterDataView: React.FC = () => {
                         },
                       ]}
                     />
-
-                    <div className="flex justify-end gap-2">
-                      {editingVehicleId && (
-                        <button
-                          type="button"
-                          onClick={() => setEditingVehicleId(null)}
-                          className="h-9 px-3 rounded-lg border border-[#CBD5E1] text-xs font-semibold text-[#334155] hover:bg-white"
-                        >
-                          Cancel
-                        </button>
-                      )}
-                      <button
-                        type="submit"
-                        className="h-9 px-4 rounded-lg bg-[#9E1B32] text-white text-xs font-semibold hover:bg-[#7D1527] inline-flex items-center gap-1.5 whitespace-nowrap"
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                        <span>{editingVehicleId ? 'Update Vehicle' : 'Register Vehicle'}</span>
-                      </button>
-                    </div>
-                  </form>
-                </MintSection>
-              ),
+                  ),
+                }),
             },
             {
               key: 'table',
@@ -1788,7 +2150,7 @@ export const MasterDataView: React.FC = () => {
               render: () => (
                 <DataTable
                   tableId="master-vehicles"
-                  data={state.vehicles}
+                  data={filteredVehicles}
                   columns={vehicleCols}
                   rowKey={(v) => v.id}
                   searchPlaceholder="Search vehicle reg no, code, driver..."
@@ -1797,6 +2159,30 @@ export const MasterDataView: React.FC = () => {
                       .toLowerCase()
                       .includes(q)
                   }
+                  filterToolbar={
+                    <SegmentedStatusFilter
+                      value={vehicleStatusFilter}
+                      onChange={setVehicleStatusFilter}
+                      options={[
+                        { value: 'ALL', label: 'All', count: state.vehicles.length },
+                        {
+                          value: 'Available',
+                          label: 'Available',
+                          count: state.vehicles.filter((v) => v.status === 'Available').length,
+                        },
+                        {
+                          value: 'On Trip',
+                          label: 'On Trip',
+                          count: state.vehicles.filter((v) => v.status === 'On Trip').length,
+                        },
+                        {
+                          value: 'Maintenance',
+                          label: 'Maint.',
+                          count: state.vehicles.filter((v) => v.status === 'Maintenance').length,
+                        },
+                      ]}
+                    />
+                  }
                 />
               ),
             },
@@ -1804,13 +2190,15 @@ export const MasterDataView: React.FC = () => {
         />
       )}
 
-      {tab === 'mushak-types' && <ProductOptionsPanel defaultCategory="Mushak Product Type" />}
-      {tab === 'uom' && <ProductOptionsPanel defaultCategory="Unit of Measure" />}
-      {tab === 'materials' && <ProductOptionsPanel defaultCategory="Material / Substrate" />}
-      {tab === 'payment-terms' && <ProductOptionsPanel defaultCategory="Payment Term" />}
-      {tab === 'shipping-terms' && <ProductOptionsPanel defaultCategory="Shipping Term" />}
-      {tab === 'shipping-modes' && <ProductOptionsPanel defaultCategory="Shipping Mode" />}
-      {tab === 'product-options' && <ProductOptionsPanel defaultCategory="Label / Product Type" />}
+      {/* TRADE & CATALOG LOOKUPS */}
+      {activeLookupTab && (
+        <ProductOptionsPanel
+          key={activeLookupTab.id}
+          defaultCategory={activeLookupTab.category}
+          formOpen={formOpen}
+          onToggleForm={() => setFormOpen((o) => !o)}
+        />
+      )}
     </div>
   );
 };

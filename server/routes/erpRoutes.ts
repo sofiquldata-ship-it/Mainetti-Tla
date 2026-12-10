@@ -1,7 +1,13 @@
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import type { ErpDatabaseState } from '../../src/types/erp.ts';
-import { checkSqlHealth, getSqlPool, isSqlServerConfigured } from '../db/sqlServer.ts';
+import {
+  checkSqlHealth,
+  getSqlPool,
+  isSqlServerConfigured,
+  testSaveAndMigrateSqlConfig,
+} from '../db/sqlServer.ts';
+import { getMachineConfigFilePath, resolveEffectiveSqlEnv } from '../db/sqlConfigStore.ts';
 import {
   deleteCustomerInSql,
   deletePriceBookInSql,
@@ -175,8 +181,18 @@ function requireSqlConfigured(_req: Request, res: Response, next: NextFunction):
   next();
 }
 
+function isLocalMachineRequest(req: Request): boolean {
+  const host = (req.hostname || '').toLowerCase();
+  const forwarded = req.headers['x-forwarded-for'];
+  if (forwarded) return false;
+  const remote = (req.socket?.remoteAddress || req.ip || '').replace(/^::ffff:/, '');
+  const isLocalHost = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+  const isLocalIp = remote === '127.0.0.1' || remote === '::1' || remote === '';
+  return isLocalHost && isLocalIp;
+}
+
 // ----------------------------------------------------------------------------
-// 1. HEALTH & SQL SERVER EXPRESS STATUS (SQL SERVER ONLY — NO FALLBACK)
+// 1. HEALTH & LOCAL SQL SERVER SETUP ENDPOINTS
 // ----------------------------------------------------------------------------
 erpRouter.get('/health', async (_req: Request, res: Response) => {
   const status = await checkSqlHealth();
@@ -184,6 +200,73 @@ erpRouter.get('/health', async (_req: Request, res: Response) => {
     ok: status.connected,
     ...status,
   });
+});
+
+erpRouter.get('/db-config', (req: Request, res: Response) => {
+  const cfg = resolveEffectiveSqlEnv();
+  res.json({
+    ok: true,
+    localMode: isLocalMachineRequest(req),
+    configured: cfg.configured,
+    configSource: cfg.configSource,
+    machineConfigPath: isLocalMachineRequest(req) ? getMachineConfigFilePath() : undefined,
+    server: cfg.server,
+    instance: cfg.instance,
+    port: cfg.port,
+    database: cfg.database,
+    user: cfg.user,
+    encrypt: cfg.encrypt,
+    trustServerCertificate: cfg.trustServerCertificate,
+    hasPassword: Boolean(cfg.password),
+  });
+});
+
+erpRouter.post('/db-config/test-and-save', async (req: Request, res: Response) => {
+  if (!isLocalMachineRequest(req)) {
+    res.status(403).json({
+      ok: false,
+      error:
+        'Local SQL Server configuration API is only enabled when running directly on localhost.',
+    });
+    return;
+  }
+
+  const body = (req.body || {}) as Record<string, unknown>;
+  const current = resolveEffectiveSqlEnv();
+  const server = typeof body.server === 'string' ? body.server.trim() : current.server;
+  const instance = typeof body.instance === 'string' ? body.instance.trim() : current.instance;
+  const port = typeof body.port === 'string' ? body.port.trim() : current.port;
+  const database = typeof body.database === 'string' ? body.database.trim() : current.database;
+  const user = typeof body.user === 'string' ? body.user.trim() : current.user;
+  const rawPassword = typeof body.password === 'string' ? body.password : '';
+  const password = rawPassword || current.password;
+  const encrypt =
+    typeof body.encrypt === 'boolean' ? body.encrypt : current.encrypt;
+  const trustServerCertificate =
+    typeof body.trustServerCertificate === 'boolean'
+      ? body.trustServerCertificate
+      : current.trustServerCertificate;
+
+  if (!server || !database || !user || !password) {
+    res.status(400).json({
+      ok: false,
+      error: 'Server, Database Name, SQL Username, and Password are required.',
+    });
+    return;
+  }
+
+  const result = await testSaveAndMigrateSqlConfig({
+    server,
+    instance,
+    port,
+    database,
+    user,
+    password,
+    encrypt,
+    trustServerCertificate,
+  });
+
+  res.status(result.ok ? 200 : 400).json(result);
 });
 
 // All business endpoints below require SQL Server Express configuration

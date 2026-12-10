@@ -144,20 +144,20 @@ export const ArrangeableFieldGrid: React.FC<ArrangeableFieldGridProps> = ({
                 setDragOverKey(null);
               }}
               title="Drag label to rearrange field position"
-              className="flex items-center justify-between gap-1.5 mb-0.5 cursor-grab active:cursor-grabbing select-none"
+              className="group/label flex items-center justify-between gap-1.5 mb-1 cursor-grab active:cursor-grabbing select-none"
             >
               <div className="flex items-center gap-1 min-w-0">
                 <GripVertical
-                  className={`h-3 w-3 shrink-0 transition-opacity ${
+                  className={`h-3 w-3 shrink-0 transition-all ${
                     arrangeMode
-                      ? 'text-[#9E1B32] opacity-90'
-                      : 'text-[#94A3B8] opacity-50 hover:opacity-100'
+                      ? 'text-[#9E1B32] opacity-90 w-3'
+                      : 'text-[#94A3B8] w-0 opacity-0 group-hover/label:w-3 group-hover/label:opacity-80'
                   }`}
                 />
                 <label className={`${item.labelClassName || FORM_LABEL_CLS} !mb-0 cursor-grab truncate`}>
                   {cleanLabel}
                   {rule.mandatory && !rule.hidden && (
-                    <span className="text-[#DC2626] font-extrabold ml-0.5">*</span>
+                    <span className="text-[#DC2626] font-bold ml-0.5">*</span>
                   )}
                 </label>
                 {isLocked && (

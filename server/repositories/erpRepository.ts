@@ -1397,6 +1397,7 @@ export async function loadFullErpStateFromSql(): Promise<ErpDatabaseState> {
     challanReceiptNote: extendedSettings.challanReceiptNote || undefined,
     challanDeclarationNote: extendedSettings.challanDeclarationNote || undefined,
     theme: extendedSettings.theme || undefined,
+    fieldCustomizations: extendedSettings.fieldCustomizations || undefined,
     defaultUsdToBdtRate: num(s.DefaultUsdToBdtRate, 120),
     defaultVatRatePct: num(s.DefaultVatRatePct, 15),
     defaultTdsRatePct: num(s.DefaultTdsRatePct, 5),
@@ -1516,6 +1517,7 @@ export async function saveFullErpStateToSql(state: ErpDatabaseState): Promise<vo
           challanReceiptNote: cfg.challanReceiptNote ?? '',
           challanDeclarationNote: cfg.challanDeclarationNote ?? '',
           theme: cfg.theme ?? null,
+          fieldCustomizations: cfg.fieldCustomizations ?? null,
         })
       )
       .query(`

@@ -45,9 +45,75 @@ export interface SqlHealthResponse {
   storageMode: 'sqlserver';
   server: string;
   database: string;
+  configSource?: 'env' | 'machine-store' | 'none';
+  autoMigrated?: boolean;
+  appliedScripts?: string[];
   message: string;
   tableCount: number;
   errorCode?: SqlErrorCode;
+}
+
+export interface LocalDbConfigInfo {
+  ok: boolean;
+  localMode: boolean;
+  configured: boolean;
+  configSource: 'env' | 'machine-store' | 'none';
+  machineConfigPath?: string;
+  server: string;
+  instance: string;
+  port: string;
+  database: string;
+  user: string;
+  encrypt: boolean;
+  trustServerCertificate: boolean;
+  hasPassword: boolean;
+}
+
+export async function fetchLocalDbConfig(): Promise<LocalDbConfigInfo | null> {
+  try {
+    const res = await fetch('/api/db-config', {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as LocalDbConfigInfo;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveAndAutoMigrateDbConfig(payload: {
+  server: string;
+  instance: string;
+  port: string;
+  database: string;
+  user: string;
+  password: string;
+  encrypt: boolean;
+  trustServerCertificate: boolean;
+}): Promise<{ ok: boolean; error?: string; health?: SqlHealthResponse }> {
+  try {
+    const res = await fetch('/api/db-config/test-and-save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      error?: string;
+      health?: SqlHealthResponse;
+    };
+    return {
+      ok: Boolean(res.ok && data.ok),
+      error: data.error,
+      health: data.health,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Network error while saving SQL config.',
+    };
+  }
 }
 
 export interface SqlTableSummaryRow {

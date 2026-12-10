@@ -50,6 +50,10 @@ import {
   savePersistedErpTheme,
 } from '../utils/themeEngine';
 import {
+  loadPersistedCompanyLogo,
+  savePersistedCompanyLogo,
+} from '../utils/companyLogo';
+import {
   createCustomerInvoiceFromPI,
   generatePurchaseReqsFromPI,
   generateSupplierGroupedPOsFromPI,
@@ -699,6 +703,7 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     const normalized = normalizeSqlDatabaseState(remote.state);
+    savePersistedCompanyLogo(normalized.settings.companyLogoDataUri);
     setState(normalized);
     const loadedUser =
       normalized.users.find((u) => u.id === normalized.activeUserId) || normalized.users[0];
@@ -4075,6 +4080,7 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     (settings: ErpSettings) => {
       const prev = stateRef.current;
       const resolvedTheme = savePersistedErpTheme(settings.theme);
+      savePersistedCompanyLogo(settings.companyLogoDataUri);
       const nextSettings: ErpSettings = {
         ...settings,
         theme: resolvedTheme,
@@ -4135,7 +4141,9 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
           return { ok: false, error: res.error };
         }
-        setState(normalizeSqlDatabaseState(res.state || normalized));
+        const restored = normalizeSqlDatabaseState(res.state || normalized);
+        savePersistedCompanyLogo(restored.settings.companyLogoDataUri);
+        setState(restored);
         setLastSavedAt(nowTimeString());
         notify('Full JSON backup restored directly to Microsoft SQL Server Express.', 'success');
         return { ok: true };
@@ -4203,7 +4211,9 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           notify(res.error || 'Failed to clean workspace in SQL Server Express.', 'error');
           return { ok: false, error: res.error };
         }
-        setState(normalizeSqlDatabaseState(res.state || nextState));
+        const cleaned = normalizeSqlDatabaseState(res.state || nextState);
+        savePersistedCompanyLogo(cleaned.settings.companyLogoDataUri);
+        setState(cleaned);
         setLastSavedAt(nowTimeString());
         notify('Workspace cleaned and prepared for the new company!', 'success');
         return { ok: true };
@@ -4248,10 +4258,12 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ? seed.activeUserId
       : mergedUsers[0]?.id || 'usr-1';
     const persistedTheme = loadPersistedErpTheme();
+    const persistedLogo = loadPersistedCompanyLogo();
     setState({
       ...seed,
       settings: {
         ...seed.settings,
+        companyLogoDataUri: persistedLogo ?? seed.settings.companyLogoDataUri,
         theme: persistedTheme || resolveErpTheme(seed.settings.theme),
       },
       users: mergedUsers,
