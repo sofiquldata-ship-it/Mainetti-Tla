@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpDown, GripVertical, Search } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpDown, GripVertical, Search, X } from 'lucide-react';
 import { useArrangeUiContext } from '../../context/ArrangeUiContext';
 
 export interface DataColumn<T> {
@@ -39,7 +39,7 @@ export function DataTable<T>({
   searchFilter,
   filterToolbar,
   emptyTitle = 'No matching records found',
-  emptyDescription = 'Try adjusting your search query or add a new record.',
+  emptyDescription = 'Try adjusting your search query or filter.',
   emptyAction,
   defaultSortKey,
   defaultSortDir = 'desc',
@@ -126,30 +126,39 @@ export function DataTable<T>({
   return (
     <div
       className={`w-full min-w-0 bg-white border border-[#E5E7EB] overflow-hidden ${
-        compact ? 'rounded-md' : 'rounded-lg'
+        compact ? 'rounded-lg' : 'rounded-xl'
       }`}
     >
       {(searchFilter || filterToolbar) && (
         <div
           className={`flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2.5 border-b border-[#E5E7EB] bg-white ${
-            compact ? 'px-2.5 sm:px-3 py-2' : 'px-3 sm:px-4 py-2.5 sm:py-3'
+            compact ? 'px-3 py-2' : 'px-3 sm:px-4 py-2.5 sm:py-3'
           }`}
         >
           {searchFilter && (
-            <div className="relative w-full sm:flex-1 sm:min-w-[200px] sm:max-w-sm">
+            <div className="relative w-full sm:flex-1 sm:min-w-[220px] sm:max-w-sm">
               <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#64748B]" />
               <input
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={searchPlaceholder}
-                className="w-full h-10 sm:h-8 pl-9 pr-3 text-sm sm:text-xs rounded border border-[#94A3B8] bg-white text-[#0F172A] placeholder:text-[#94A3B8] shadow-[0_1px_2px_rgba(15,23,42,0.06)] hover:border-[#64748B] focus:outline-none focus:border-[#9E1B32] focus:ring-2 focus:ring-[#9E1B32]/20 transition-colors"
+                className="w-full h-10 sm:h-8.5 pl-9 pr-8 text-sm sm:text-xs rounded-lg border border-[#94A3B8] bg-white text-[#0F172A] placeholder:text-[#64748B] shadow-[0_1px_2px_rgba(15,23,42,0.08)] hover:border-[#64748B] focus:outline-none focus:border-[#9E1B32] focus:ring-2 focus:ring-[#9E1B32]/20 transition-colors"
               />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-[#64748B] hover:text-[#0F172A]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
           )}
           <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             {filterToolbar}
-            <span className="text-xs font-medium text-[#64748B] tabular-nums px-1 ml-auto sm:ml-0">
+            <span className="text-xs font-medium text-[#64748B] tabular-nums px-1 ml-auto sm:ml-0 whitespace-nowrap">
               {sorted.length} {sorted.length === 1 ? 'record' : 'records'}
             </span>
           </div>
@@ -159,7 +168,7 @@ export function DataTable<T>({
       <div className="w-full max-w-full overflow-x-auto">
         <table className="w-full border-collapse text-left">
           <thead>
-            <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0]">
+            <tr className="bg-[#F9EBEE] border-b border-[#F3C5CD]">
               {orderedColumns.map((col, idx) => {
                 const sortable = Boolean(col.sortValue);
                 const isActive = sortKey === col.key;
@@ -203,12 +212,14 @@ export function DataTable<T>({
                     onClick={() => {
                       if (!arrangeMode) handleSort(col.key, sortable);
                     }}
-                    title="Drag column header to reorder"
+                    title={sortable ? `Sort by ${col.header} (or drag to reorder)` : 'Drag column header to reorder'}
                     className={`group/col px-3.5 ${
                       compact ? 'py-2' : 'py-2.5'
-                    } text-[11px] font-semibold uppercase tracking-wider text-[#475569] whitespace-nowrap select-none cursor-grab active:cursor-grabbing transition-colors ${
-                      sortable && !arrangeMode ? 'hover:bg-[#F1F5F9] hover:text-[#0F172A]' : 'hover:bg-[#F1F5F9]/70'
-                    } ${isDragOver ? 'ring-2 ring-inset ring-[#9E1B32] bg-[#F1F5F9]' : ''} ${
+                    } text-[11px] font-bold uppercase tracking-wider text-[#9E1B32] whitespace-nowrap select-none cursor-grab active:cursor-grabbing ${
+                      sortable && !arrangeMode
+                        ? 'hover:bg-[#F5E0E4]'
+                        : 'hover:bg-[#F5E0E4]/70'
+                    } ${isDragOver ? 'ring-2 ring-inset ring-[#9E1B32] bg-[#F3DCE0]' : ''} ${
                       col.widthClass || ''
                     }`}
                   >
@@ -217,7 +228,7 @@ export function DataTable<T>({
                         className={`h-3 w-3 shrink-0 cursor-grab transition-all ${
                           arrangeMode
                             ? 'text-[#9E1B32] w-3 opacity-100'
-                            : 'text-[#94A3B8] w-0 opacity-0 group-hover/col:w-3 group-hover/col:opacity-75'
+                            : 'text-[#9E1B32]/50 w-0 opacity-0 group-hover/col:w-3 group-hover/col:opacity-75'
                         }`}
                       />
                       <span>{col.header}</span>
@@ -230,7 +241,7 @@ export function DataTable<T>({
                             type="button"
                             disabled={idx === 0}
                             onClick={() => handleNudgeCol(col.key, -1)}
-                            className="p-0.5 rounded border border-[#CBD5E1] bg-white text-[#334155] hover:bg-[#F1F5F9] disabled:opacity-30"
+                            className="p-0.5 rounded border border-[#F3C5CD] bg-white text-[#9E1B32] hover:bg-[#FFF1F2] disabled:opacity-30"
                             title="Move Column Left"
                           >
                             <ArrowLeft className="h-2.5 w-2.5" />
@@ -239,7 +250,7 @@ export function DataTable<T>({
                             type="button"
                             disabled={idx === orderedColumns.length - 1}
                             onClick={() => handleNudgeCol(col.key, 1)}
-                            className="p-0.5 rounded border border-[#CBD5E1] bg-white text-[#334155] hover:bg-[#F1F5F9] disabled:opacity-30"
+                            className="p-0.5 rounded border border-[#F3C5CD] bg-white text-[#9E1B32] hover:bg-[#FFF1F2] disabled:opacity-30"
                             title="Move Column Right"
                           >
                             <ArrowRight className="h-2.5 w-2.5" />
@@ -249,9 +260,7 @@ export function DataTable<T>({
                       {sortable && !arrangeMode && (
                         <span
                           className={`inline-flex transition-opacity ${
-                            isActive
-                              ? 'text-[#9E1B32] opacity-100'
-                              : 'text-[#94A3B8] opacity-0 group-hover/col:opacity-80'
+                            isActive ? 'text-[#9E1B32] opacity-100' : 'text-[#9E1B32]/60 opacity-40 group-hover/col:opacity-100'
                           }`}
                         >
                           {isActive ? (
@@ -292,7 +301,7 @@ export function DataTable<T>({
                   {orderedColumns.map((col) => (
                     <td
                       key={col.key}
-                      className={`px-3 ${
+                      className={`px-3.5 ${
                         compact ? 'py-2' : 'py-2.5'
                       } text-[13px] text-[#0F172A] align-middle ${
                         col.align === 'right'

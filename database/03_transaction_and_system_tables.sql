@@ -195,6 +195,8 @@ BEGIN
         Currency             NVARCHAR(10)   NOT NULL DEFAULT N'USD',
         PaymentTerms         NVARCHAR(220)  NULL,
         DeliveryTerms        NVARCHAR(220)  NULL,
+        VdsMode              NVARCHAR(20)   NULL,
+        TdsMode              NVARCHAR(20)   NULL,
         VdsTdsMode           NVARCHAR(20)   NOT NULL DEFAULT N'excluding',
         ConversionRate       DECIMAL(12,4)  NOT NULL DEFAULT 120,
         Status               NVARCHAR(40)   NOT NULL DEFAULT N'Draft',

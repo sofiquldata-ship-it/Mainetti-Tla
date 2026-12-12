@@ -107,6 +107,8 @@ BEGIN
         Rating           DECIMAL(4,2)   NOT NULL DEFAULT 4.5,
         ApprovalStatus   NVARCHAR(30)   NOT NULL DEFAULT N'Approved'
                          CONSTRAINT CK_Master_Suppliers_Approval CHECK (ApprovalStatus IN (N'Approved', N'Under Review', N'Suspended')),
+        DefaultVdsMode   NVARCHAR(20)   NOT NULL DEFAULT N'excluding',
+        DefaultTdsMode   NVARCHAR(20)   NOT NULL DEFAULT N'excluding',
         Remarks          NVARCHAR(500)  NULL,
         IsDemo           BIT            NOT NULL DEFAULT 0,
         CreatedAt        DATETIME2      NOT NULL DEFAULT SYSUTCDATETIME(),

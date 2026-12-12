@@ -29,8 +29,10 @@ import {
   formatCurrencyUsd,
   formatDate,
   formatNumber,
+  formatPoTaxSummary,
   getAgingBucket,
   getMissingComplianceDocs,
+  resolvePoTaxModes,
 } from '../utils/calculations';
 import { exportBillsToExcel } from '../utils/excel';
 
@@ -126,6 +128,11 @@ export const SupplierBillsView: React.FC = () => {
     return requestedStage;
   }, [allDocsComplete, requestedStage]);
 
+  const poTaxModes = useMemo(
+    () => resolvePoTaxModes(selectedPoSummary?.po),
+    [selectedPoSummary]
+  );
+
   const liveCalc = useMemo(() => {
     const qty = Number(billedQty) || 0;
     const poUnitPrice = selectedPoSummary?.avgUnitPriceUsd || 0;
@@ -137,9 +144,11 @@ export const SupplierBillsView: React.FC = () => {
       financeUsdToBdtRate: rate,
       vdsPct: state.settings.defaultVdsRatePct,
       tdsPct: state.settings.defaultTdsRatePct,
+      applyVds: poTaxModes.vdsMode === 'including',
+      applyTds: poTaxModes.tdsMode === 'including',
     });
     return { poUnitPrice, unitPrice, billedAmountUsd, ...payable };
-  }, [billedQty, billedUnitPriceUsd, selectedPoSummary, financeRate, state.settings]);
+  }, [billedQty, billedUnitPriceUsd, selectedPoSummary, financeRate, state.settings, poTaxModes]);
 
   // Aging Buckets Summary
   const agingBuckets = useMemo(() => {
@@ -825,6 +834,25 @@ export const SupplierBillsView: React.FC = () => {
                       ))}
                     </div>
 
+                    {selectedPoSummary && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5 text-[11px] text-[#334155]">
+                        <span>
+                          <strong className="text-[#0F172A]">PO Term #7 Applied:</strong>{' '}
+                          {formatPoTaxSummary(poTaxModes.vdsMode, poTaxModes.tdsMode)}
+                        </span>
+                        <span className="font-mono-tabular text-[#475569]">
+                          VDS:{' '}
+                          {poTaxModes.vdsMode === 'including'
+                            ? `${state.settings.defaultVdsRatePct}% Deducted`
+                            : '0% (Excluded)'}{' '}
+                          · TDS:{' '}
+                          {poTaxModes.tdsMode === 'including'
+                            ? `${state.settings.defaultTdsRatePct}% Deducted`
+                            : '0% (Excluded)'}
+                        </span>
+                      </div>
+                    )}
+
                     {/* Live Payable Math */}
                     <ArrangeableBlockGrid
                       layoutId="supplier-bills:payable-cards"
@@ -864,10 +892,21 @@ export const SupplierBillsView: React.FC = () => {
                           render: () => (
                             <div className="rounded bg-[#F8FAFC] p-2.5 border border-[#E2E8F0] h-full">
                               <span className="text-[10px] font-semibold uppercase text-[#64748B] block">
-                                VDS Deduct ({state.settings.defaultVdsRatePct}%)
+                                VDS Deduct (
+                                {poTaxModes.vdsMode === 'including'
+                                  ? `${state.settings.defaultVdsRatePct}%`
+                                  : 'Excl · 0%'}
+                                )
                               </span>
-                              <span className="font-mono-tabular text-sm font-bold text-[#B91C1C]">
-                                -{formatCurrencyBdt(liveCalc.vdsBdt, 2)}
+                              <span
+                                className={`font-mono-tabular text-sm font-bold ${
+                                  poTaxModes.vdsMode === 'including'
+                                    ? 'text-[#B91C1C]'
+                                    : 'text-[#64748B]'
+                                }`}
+                              >
+                                {poTaxModes.vdsMode === 'including' ? '-' : ''}
+                                {formatCurrencyBdt(liveCalc.vdsBdt, 2)}
                               </span>
                             </div>
                           ),
@@ -878,10 +917,21 @@ export const SupplierBillsView: React.FC = () => {
                           render: () => (
                             <div className="rounded bg-[#F8FAFC] p-2.5 border border-[#E2E8F0] h-full">
                               <span className="text-[10px] font-semibold uppercase text-[#64748B] block">
-                                TDS Deduct ({state.settings.defaultTdsRatePct}%)
+                                TDS Deduct (
+                                {poTaxModes.tdsMode === 'including'
+                                  ? `${state.settings.defaultTdsRatePct}%`
+                                  : 'Excl · 0%'}
+                                )
                               </span>
-                              <span className="font-mono-tabular text-sm font-bold text-[#B91C1C]">
-                                -{formatCurrencyBdt(liveCalc.tdsBdt, 2)}
+                              <span
+                                className={`font-mono-tabular text-sm font-bold ${
+                                  poTaxModes.tdsMode === 'including'
+                                    ? 'text-[#B91C1C]'
+                                    : 'text-[#64748B]'
+                                }`}
+                              >
+                                {poTaxModes.tdsMode === 'including' ? '-' : ''}
+                                {formatCurrencyBdt(liveCalc.tdsBdt, 2)}
                               </span>
                             </div>
                           ),

@@ -5,7 +5,6 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
-  Copy,
   Download,
   Edit3,
   History,
@@ -22,10 +21,10 @@ import {
 import { ModuleApprovalStatusStrip } from '../components/approval/ModuleApprovalStatusStrip';
 import { SpecificPoChangeRequestModal } from '../components/po/POChangeApprovalModals';
 import { POHistoryModal } from '../components/po/POHistoryModal';
+import { POMailDraftModal } from '../components/po/POMailDraftModal';
 import { ArrangeableBlockGrid, ArrangeableFieldGrid } from '../components/ui/ArrangeableGrid';
 import { DataColumn, DataTable } from '../components/ui/DataTable';
 import { MintSection } from '../components/ui/MintSection';
-import { Modal } from '../components/ui/Modal';
 import { StatusBadge, getToneForStatus } from '../components/ui/StatusBadge';
 import { useErp } from '../context/ErpContext';
 import { validateMandatoryDomFields, getFieldRule } from '../utils/fieldConfig';
@@ -36,14 +35,18 @@ import {
   PriceBookItem,
   SupplierPO,
   SupplierPOLine,
+  TaxInclusionMode,
 } from '../types/erp';
 import {
+  deriveLegacyVdsTdsMode,
   formatCurrencyBdt,
   formatCurrencyUsd,
   formatDate,
   formatNumber,
-  getNextSupplierCode,
+  formatPoTaxSummary,
   isCustomerPiApproved,
+  resolvePoTaxModes,
+  resolveSupplierDefaultTaxModes,
 } from '../utils/calculations';
 import { FORM_INPUT_CLS, FORM_LABEL_CLS } from '../utils/uiStyles';
 import { getPiLinesRemainingBalance } from '../services/erpEngine';
@@ -141,7 +144,6 @@ export const POIssueView: React.FC<POIssueViewProps> = ({
     currentUser,
     can,
     approvalRequests,
-    upsertSupplierMaster,
     upsertSupplierPO,
     requestPoChange,
     deleteSupplierPO,
@@ -175,7 +177,9 @@ export const POIssueView: React.FC<POIssueViewProps> = ({
   );
   const [paymentTerms, setPaymentTerms] = useState('');
   const [deliveryTerms, setDeliveryTerms] = useState('');
-  const [vdsTdsMode, setVdsTdsMode] = useState<'excluding' | 'including'>('excluding');
+  const [vdsMode, setVdsMode] = useState<TaxInclusionMode>('excluding');
+  const [tdsMode, setTdsMode] = useState<TaxInclusionMode>('excluding');
+  const [taxModeOverridden, setTaxModeOverridden] = useState(false);
   const [status, setStatus] = useState<POStatus>('Draft');
   const [lines, setLines] = useState<DraftPOLine[]>([]);
   const [allPiLinesCovered, setAllPiLinesCovered] = useState(false);
@@ -183,8 +187,6 @@ export const POIssueView: React.FC<POIssueViewProps> = ({
 
   const [printingPO, setPrintingPO] = useState<SupplierPO | null>(null);
   const [mailModalPO, setMailModalPO] = useState<SupplierPO | null>(null);
-  const [mailRecipientName, setMailRecipientName] = useState('');
-  const [mailBodyText, setMailBodyText] = useState('');
   const [copiedMailPoId, setCopiedMailPoId] = useState<string | null>(null);
   const [poChangeDraft, setPoChangeDraft] = useState<{
     existing: SupplierPO;
@@ -285,15 +287,26 @@ export const POIssueView: React.FC<POIssueViewProps> = ({
   const uniqueSuppliers = useMemo(() => {
     const map = new Map<
       string,
-      { name: string; address: string; contact: string; email: string; paymentTerms?: string }
+      {
+        name: string;
+        address: string;
+        contact: string;
+        email: string;
+        paymentTerms?: string;
+        defaultVdsMode: TaxInclusionMode;
+        defaultTdsMode: TaxInclusionMode;
+      }
     >();
     for (const s of state.supplierMasters) {
+      const defTax = resolveSupplierDefaultTaxModes(s);
       map.set(s.name, {
         name: s.name,
         address: s.address,
         contact: s.contactPerson,
         email: s.email,
         paymentTerms: s.paymentTerms,
+        defaultVdsMode: defTax.vdsMode,
+        defaultTdsMode: defTax.tdsMode,
       });
     }
     for (const p of state.priceBook) {
@@ -303,11 +316,26 @@ export const POIssueView: React.FC<POIssueViewProps> = ({
           address: p.supplierAddress,
           contact: p.contactPerson,
           email: p.email,
+          defaultVdsMode: 'excluding',
+          defaultTdsMode: 'excluding',
         });
       }
     }
     return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
   }, [state.priceBook, state.supplierMasters]);
+
+  const getSupplierTaxDefaults = (supName: string): { vdsMode: TaxInclusionMode; tdsMode: TaxInclusionMode } => {
+    const cleanUpper = (supName || '').trim().toUpperCase();
+    if (!cleanUpper) return { vdsMode: 'excluding', tdsMode: 'excluding' };
+    const matched = uniqueSuppliers.find((s) => s.name.trim().toUpperCase() === cleanUpper);
+    if (matched) {
+      return {
+        vdsMode: matched.defaultVdsMode,
+        tdsMode: matched.defaultTdsMode,
+      };
+    }
+    return { vdsMode: 'excluding', tdsMode: 'excluding' };
+  };
 
   const selectedPi = useMemo(
     () => state.customerPIs.find((p) => p.id === selectedPiId) || null,
@@ -540,10 +568,18 @@ export const POIssueView: React.FC<POIssueViewProps> = ({
       if (found.paymentTerms) {
         setPaymentTerms(found.paymentTerms);
       }
+      if (!taxModeOverridden) {
+        setVdsMode(found.defaultVdsMode);
+        setTdsMode(found.defaultTdsMode);
+      }
     } else {
       setSupplierAddress('');
       setSupplierContact('');
       setSupplierEmail('');
+      if (!taxModeOverridden) {
+        setVdsMode('excluding');
+        setTdsMode('excluding');
+      }
     }
   };
 
@@ -612,8 +648,8 @@ export const POIssueView: React.FC<POIssueViewProps> = ({
   }, [initialPiId]);
 
   const handleLineSupplierChange = (lineId: string, newSup: string) => {
-    setLines((prev) =>
-      prev.map((l) => {
+    setLines((prev) => {
+      const updated = prev.map((l) => {
         if (l.id !== lineId) return l;
         const devOption =
           l.productCode && newSup
@@ -634,8 +670,23 @@ export const POIssueView: React.FC<POIssueViewProps> = ({
           unitPriceUsd,
           lineTotalUsd: (l.orderQty || 0) * (unitPriceUsd || 0),
         };
-      })
-    );
+      });
+      if (!taxModeOverridden) {
+        const distinctSups = Array.from(
+          new Set(
+            updated
+              .filter((x) => x.included !== false && x.assignedSupplierName.trim())
+              .map((x) => x.assignedSupplierName.trim())
+          )
+        );
+        if (distinctSups.length === 1) {
+          const defTax = getSupplierTaxDefaults(distinctSups[0]);
+          setVdsMode(defTax.vdsMode);
+          setTdsMode(defTax.tdsMode);
+        }
+      }
+      return updated;
+    });
   };
 
   const handleToggleLineIncluded = (lineId: string) => {
@@ -700,14 +751,32 @@ export const POIssueView: React.FC<POIssueViewProps> = ({
     }
 
     const baseSerial = parseSerialFromPoNumber(poNumber, getNextPOSerial(state.supplierPOs));
-    return Array.from(groups.values()).map((g, idx) => ({
-      ...g,
-      poNumber:
-        idx === 0 && !selectedPi
-          ? poNumber.trim() || formatIssuePONumber(baseSerial, undefined, financialYear)
-          : formatIssuePONumber(baseSerial + idx, selectedPi?.piNumber, financialYear),
-    }));
-  }, [editingId, activeLines, poNumber, selectedPi, state.supplierPOs, financialYear]);
+    return Array.from(groups.values()).map((g, idx) => {
+      const supDefaults = getSupplierTaxDefaults(g.supplierName);
+      const effectiveVds = taxModeOverridden ? vdsMode : supDefaults.vdsMode;
+      const effectiveTds = taxModeOverridden ? tdsMode : supDefaults.tdsMode;
+      return {
+        ...g,
+        vdsMode: effectiveVds,
+        tdsMode: effectiveTds,
+        poNumber:
+          idx === 0 && !selectedPi
+            ? poNumber.trim() || formatIssuePONumber(baseSerial, undefined, financialYear)
+            : formatIssuePONumber(baseSerial + idx, selectedPi?.piNumber, financialYear),
+      };
+    });
+  }, [
+    editingId,
+    activeLines,
+    poNumber,
+    selectedPi,
+    state.supplierPOs,
+    financialYear,
+    taxModeOverridden,
+    vdsMode,
+    tdsMode,
+    uniqueSuppliers,
+  ]);
 
   const resetForm = (nextPos = state.supplierPOs) => {
     setEditingId(null);
@@ -729,7 +798,9 @@ export const POIssueView: React.FC<POIssueViewProps> = ({
     setConversionRate(String(state.settings.defaultUsdToBdtRate || 120));
     setPaymentTerms('');
     setDeliveryTerms('');
-    setVdsTdsMode('excluding');
+    setVdsMode('excluding');
+    setTdsMode('excluding');
+    setTaxModeOverridden(false);
     setStatus('Draft');
     setAllPiLinesCovered(false);
     setEditQtyPriceMode(false);
@@ -811,7 +882,9 @@ export const POIssueView: React.FC<POIssueViewProps> = ({
         currency,
         paymentTerms: paymentTerms.trim(),
         deliveryTerms: deliveryTerms.trim(),
-        vdsTdsMode,
+        vdsMode,
+        tdsMode,
+        vdsTdsMode: deriveLegacyVdsTdsMode(vdsMode, tdsMode),
         conversionRate: Number(conversionRate) || 120,
         status: resolvedStatus,
         createdBy: existing?.createdBy || currentUser.fullName,
@@ -919,6 +992,10 @@ export const POIssueView: React.FC<POIssueViewProps> = ({
         }) => rest
       );
 
+      const supTaxDefaults = getSupplierTaxDefaults(supName);
+      const poVdsMode = taxModeOverridden ? vdsMode : supTaxDefaults.vdsMode;
+      const poTdsMode = taxModeOverridden ? tdsMode : supTaxDefaults.tdsMode;
+
       const po: SupplierPO = {
         id: `po-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
         poNumber: generatedNo,
@@ -935,7 +1012,9 @@ export const POIssueView: React.FC<POIssueViewProps> = ({
         currency,
         paymentTerms: supMeta?.paymentTerms || paymentTerms.trim(),
         deliveryTerms: deliveryTerms.trim(),
-        vdsTdsMode,
+        vdsMode: poVdsMode,
+        tdsMode: poTdsMode,
+        vdsTdsMode: deriveLegacyVdsTdsMode(poVdsMode, poTdsMode),
         conversionRate: Number(conversionRate) || 120,
         status: resolvedStatus,
         createdBy: currentUser.fullName,
@@ -1020,7 +1099,10 @@ export const POIssueView: React.FC<POIssueViewProps> = ({
     setConversionRate(String(po.conversionRate || state.settings.defaultUsdToBdtRate || 120));
     setPaymentTerms(po.paymentTerms || '');
     setDeliveryTerms(po.deliveryTerms || '');
-    setVdsTdsMode(po.vdsTdsMode === 'including' ? 'including' : 'excluding');
+    const resolvedTax = resolvePoTaxModes(po);
+    setVdsMode(resolvedTax.vdsMode);
+    setTdsMode(resolvedTax.tdsMode);
+    setTaxModeOverridden(true);
     setStatus(po.status);
     setAllPiLinesCovered(false);
     setEditQtyPriceMode(true);
@@ -1069,108 +1151,11 @@ export const POIssueView: React.FC<POIssueViewProps> = ({
     notify(`PO ${po.poNumber} marked as ${nextStatus}.`, 'success');
   };
 
-  const formatPoMailDate = (isoDate?: string): string => formatDate(isoDate);
-
-  const resolveSupplierSalutationName = (po: SupplierPO): string => {
-    const supMeta = uniqueSuppliers.find(
-      (s) => s.name.trim().toUpperCase() === po.supplierName.trim().toUpperCase()
-    );
-    const raw = (supMeta?.contact || po.supplierContact || '').replace(/\(.*?\)/g, '').trim();
-    if (!raw) return `Mr. ${po.supplierName}`;
-    if (/^(mr\.?|mrs\.?|ms\.?|dr\.?|engr\.?)\s+/i.test(raw)) {
-      return raw;
-    }
-    const withoutMd = raw.replace(/^md\.?\s+/i, '').trim();
-    return `Mr. ${withoutMd || raw}`;
-  };
-
-  const saveSupplierGreetingPermanently = (
-    po: SupplierPO,
-    rawName: string,
-    showToast = false
-  ) => {
-    const cleanName = rawName.trim();
-    if (!cleanName) return;
-    const normSupplier = po.supplierName.trim().toUpperCase();
-    const existingMaster = state.supplierMasters.find(
-      (s) => s.name.trim().toUpperCase() === normSupplier
-    );
-    if (existingMaster) {
-      upsertSupplierMaster({
-        ...existingMaster,
-        contactPerson: cleanName,
-      });
-    } else {
-      const supMeta = uniqueSuppliers.find(
-        (s) => s.name.trim().toUpperCase() === normSupplier
-      );
-      upsertSupplierMaster({
-        id: `sup-${Date.now()}`,
-        supplierCode: getNextSupplierCode(state.supplierMasters),
-        name: po.supplierName.trim(),
-        address: po.supplierAddress || supMeta?.address || 'Dhaka, Bangladesh',
-        contactPerson: cleanName,
-        phone: '',
-        email: po.supplierEmail || supMeta?.email || '',
-        ccEmails: '',
-        binNo: '',
-        tinNo: '',
-        bankName: '',
-        bankAccount: '',
-        routingNumber: '',
-        paymentTerms: po.paymentTerms || supMeta?.paymentTerms || '60 Days Credit',
-        currency: po.currency || 'USD',
-        leadTimeWd: 5,
-        rating: 5,
-        approvalStatus: 'Approved',
-      });
-    }
-    if (showToast) {
-      notify(
-        `Saved "${cleanName}" permanently for all POs of ${po.supplierName}.`,
-        'success'
-      );
-    }
-  };
-
-  const composeSupplierMailBody = (po: SupplierPO, customRecipient?: string): string => {
-    const recipient = (customRecipient ?? resolveSupplierSalutationName(po)).trim();
-    const poUnderscore = po.poNumber.trim().replace(/\//g, '_');
-    const delivDate = formatPoMailDate(po.expectedDeliveryDate || po.poDate);
-    return `Dear ${recipient},\n \nPlease find the attached ${poUnderscore} for your ref.\n\nPlease arrange the delivery within ${delivDate}.`;
-  };
-
-  const copyTextToClipboard = async (text: string, successMessage: string, poId?: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      document.body.removeChild(ta);
-    }
-    if (poId) {
-      setCopiedMailPoId(poId);
-      window.setTimeout(() => {
-        setCopiedMailPoId((prev) => (prev === poId ? null : prev));
-      }, 2500);
-    }
-    notify(successMessage, 'success');
-  };
-
-  const handleOpenAndCopySupplierMail = (po: SupplierPO) => {
-    const recipient = resolveSupplierSalutationName(po);
-    const body = composeSupplierMailBody(po, recipient);
-    setMailRecipientName(recipient);
-    setMailBodyText(body);
-    setMailModalPO(po);
-    void copyTextToClipboard(
-      body,
-      `Copied supplier mail for ${po.poNumber.replace(/\//g, '_')} to clipboard.`,
-      po.id
-    );
+  const markMailDraftPrepared = (poId: string) => {
+    setCopiedMailPoId(poId);
+    window.setTimeout(() => {
+      setCopiedMailPoId((prev) => (prev === poId ? null : prev));
+    }, 3000);
   };
 
   const columns: DataColumn<SupplierPO>[] = [
@@ -1239,16 +1224,22 @@ export const POIssueView: React.FC<POIssueViewProps> = ({
       header: 'PO Value (USD / BDT)',
       align: 'right',
       sortValue: (r) => r.totalAmountUsd,
-      render: (r) => (
-        <div>
-          <p className="font-mono-tabular font-bold text-[#065F46]">
-            {formatCurrencyUsd(r.totalAmountUsd)}
-          </p>
-          <p className="text-[11px] text-[#64748B] font-mono-tabular">
-            {formatCurrencyBdt(r.totalAmountUsd * (r.conversionRate || 120))}
-          </p>
-        </div>
-      ),
+      render: (r) => {
+        const tax = resolvePoTaxModes(r);
+        return (
+          <div>
+            <p className="font-mono-tabular font-bold text-[#065F46]">
+              {formatCurrencyUsd(r.totalAmountUsd)}
+            </p>
+            <p className="text-[11px] text-[#64748B] font-mono-tabular">
+              {formatCurrencyBdt(r.totalAmountUsd * (r.conversionRate || 120))}
+            </p>
+            <p className="text-[10px] font-medium text-[#475569] whitespace-nowrap">
+              {formatPoTaxSummary(tax.vdsMode, tax.tdsMode)}
+            </p>
+          </div>
+        );
+      },
     },
     {
       key: 'status',
@@ -1299,20 +1290,20 @@ export const POIssueView: React.FC<POIssueViewProps> = ({
         <div className="inline-flex items-center gap-1">
           <button
             type="button"
-            onClick={() => handleOpenAndCopySupplierMail(r)}
+            onClick={() => setMailModalPO(r)}
             className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
               copiedMailPoId === r.id
                 ? 'border-[#047857] bg-[#ECFDF5] text-[#047857]'
                 : 'border-[#CBD5E1] bg-white text-[#0F172A] hover:border-[#9E1B32] hover:bg-[#FFF1F2] hover:text-[#9E1B32]'
             }`}
-            title="Auto-generate & copy Supplier PO Mail"
+            title="Prepare Supplier PO Mail Draft (To, CC, Subject, PO/PI PDF & Layout attachments)"
           >
             {copiedMailPoId === r.id ? (
               <Check className="h-3 w-3 text-[#047857]" />
             ) : (
               <Mail className="h-3 w-3 text-[#9E1B32]" />
             )}
-            <span>{copiedMailPoId === r.id ? 'Copied' : 'Mail'}</span>
+            <span>{copiedMailPoId === r.id ? 'Drafted' : 'Mail'}</span>
           </button>
           <button
             type="button"
@@ -1644,7 +1635,8 @@ export const POIssueView: React.FC<POIssueViewProps> = ({
                     </span>
                     <span>→ {g.supplierName}</span>
                     <span className="text-[#475569]">
-                      ({g.lines.length} SKU · {formatCurrencyUsd(g.totalUsd)})
+                      ({g.lines.length} SKU · {formatCurrencyUsd(g.totalUsd)} ·{' '}
+                      {formatPoTaxSummary(g.vdsMode, g.tdsMode)})
                     </span>
                   </span>
                 ))}
@@ -1864,32 +1856,110 @@ export const POIssueView: React.FC<POIssueViewProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="inline-flex items-center gap-2 text-xs text-[#334155]">
-                <span className="font-semibold text-[#475569]">PO Term #7 (VDS &amp; TDS):</span>
-                <div className="inline-flex items-center rounded-md border border-[#CBD5E1] bg-white p-0.5 text-[11px] font-semibold">
-                  <button
-                    type="button"
-                    onClick={() => setVdsTdsMode('excluding')}
-                    className={`rounded px-2.5 py-1 transition-colors cursor-pointer ${
-                      vdsTdsMode === 'excluding'
-                        ? 'bg-[#9E1B32] text-white'
-                        : 'text-[#475569] hover:text-[#0F172A]'
-                    }`}
-                  >
-                    Excluding VDS &amp; TDS
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setVdsTdsMode('including')}
-                    className={`rounded px-2.5 py-1 transition-colors cursor-pointer ${
-                      vdsTdsMode === 'including'
-                        ? 'bg-[#047857] text-white'
-                        : 'text-[#475569] hover:text-[#0F172A]'
-                    }`}
-                  >
-                    Including VDS &amp; TDS
-                  </button>
+              <div className="flex flex-wrap items-center gap-2.5 text-xs text-[#334155]">
+                <span className="font-semibold text-[#475569] whitespace-nowrap">
+                  PO Term #7 (VDS &amp; TDS):
+                </span>
+
+                {!editingId && autoPoPlan.length > 1 && !taxModeOverridden ? (
+                  <span className="text-[11px] font-medium text-[#065F46] whitespace-nowrap">
+                    Using each Supplier&apos;s Master default ({autoPoPlan.length} POs) · Click to override all:
+                  </span>
+                ) : null}
+
+                <div className="inline-flex items-center gap-1.5">
+                  <span className="text-[11px] font-bold text-[#475569] whitespace-nowrap">VDS:</span>
+                  <div className="inline-flex items-center rounded-md border border-[#CBD5E1] bg-white p-0.5 text-[11px] font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVdsMode('excluding');
+                        setTaxModeOverridden(true);
+                      }}
+                      className={`rounded px-2 py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                        vdsMode === 'excluding'
+                          ? 'bg-[#9E1B32] text-white'
+                          : 'text-[#475569] hover:text-[#0F172A]'
+                      }`}
+                    >
+                      Excluding
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVdsMode('including');
+                        setTaxModeOverridden(true);
+                      }}
+                      className={`rounded px-2 py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                        vdsMode === 'including'
+                          ? 'bg-[#047857] text-white'
+                          : 'text-[#475569] hover:text-[#0F172A]'
+                      }`}
+                    >
+                      Including
+                    </button>
+                  </div>
                 </div>
+
+                <div className="inline-flex items-center gap-1.5">
+                  <span className="text-[11px] font-bold text-[#475569] whitespace-nowrap">TDS:</span>
+                  <div className="inline-flex items-center rounded-md border border-[#CBD5E1] bg-white p-0.5 text-[11px] font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTdsMode('excluding');
+                        setTaxModeOverridden(true);
+                      }}
+                      className={`rounded px-2 py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                        tdsMode === 'excluding'
+                          ? 'bg-[#9E1B32] text-white'
+                          : 'text-[#475569] hover:text-[#0F172A]'
+                      }`}
+                    >
+                      Excluding
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTdsMode('including');
+                        setTaxModeOverridden(true);
+                      }}
+                      className={`rounded px-2 py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                        tdsMode === 'including'
+                          ? 'bg-[#047857] text-white'
+                          : 'text-[#475569] hover:text-[#0F172A]'
+                      }`}
+                    >
+                      Including
+                    </button>
+                  </div>
+                </div>
+
+                {taxModeOverridden ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetSup =
+                        editingSupplierName.trim() ||
+                        activeLines.find((l) => l.assignedSupplierName.trim())
+                          ?.assignedSupplierName ||
+                        '';
+                      const defTax = getSupplierTaxDefaults(targetSup);
+                      setVdsMode(defTax.vdsMode);
+                      setTdsMode(defTax.tdsMode);
+                      setTaxModeOverridden(false);
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-[#047857] hover:underline whitespace-nowrap cursor-pointer"
+                    title="Reset VDS & TDS to the selected supplier's Master Data default"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    <span>Use Supplier Default</span>
+                  </button>
+                ) : (
+                  <span className="text-[11px] text-[#64748B] whitespace-nowrap">
+                    {editingId ? '' : '· Auto from Supplier Master'}
+                  </span>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center justify-end gap-2">
@@ -2105,121 +2175,11 @@ export const POIssueView: React.FC<POIssueViewProps> = ({
 
       <PrintPOModal po={printingPO} onClose={() => setPrintingPO(null)} />
 
-      <Modal
-        open={Boolean(mailModalPO)}
+      <POMailDraftModal
+        po={mailModalPO}
         onClose={() => setMailModalPO(null)}
-        title={
-          mailModalPO
-            ? `Auto-Generated Supplier Mail — ${mailModalPO.poNumber.replace(/\//g, '_')}`
-            : 'Supplier PO Mail'
-        }
-        subtitle={
-          mailModalPO
-            ? `${mailModalPO.supplierName} · Delivery Target: ${formatPoMailDate(
-                mailModalPO.expectedDeliveryDate || mailModalPO.poDate
-              )}`
-            : ''
-        }
-        maxWidthClass="max-w-lg"
-      >
-        {mailModalPO && (
-          <div className="space-y-3.5 text-xs">
-            <div className="rounded-lg border border-[#A7F3D0] bg-[#ECFDF5] px-3 py-2 text-[11px] font-medium text-[#065F46] flex items-center justify-between gap-2">
-              <span>Mail text has been auto-generated and copied to your clipboard.</span>
-              <span className="font-mono-tabular font-bold shrink-0">
-                {mailModalPO.poNumber.replace(/\//g, '_')}
-              </span>
-            </div>
-
-            <div>
-              <div className="flex items-center justify-between gap-2 mb-1">
-                <label className={labelCls}>
-                  Supplier Contact Name (Permanent for {mailModalPO.supplierName})
-                </label>
-                <span className="text-[10px] font-medium text-[#047857]">
-                  Set once · Auto-applies to all POs of this supplier
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={mailRecipientName}
-                  onChange={(e) => {
-                    const nextName = e.target.value;
-                    setMailRecipientName(nextName);
-                    setMailBodyText(composeSupplierMailBody(mailModalPO, nextName));
-                  }}
-                  className={inputCls}
-                />
-                <button
-                  type="button"
-                  onClick={() =>
-                    saveSupplierGreetingPermanently(mailModalPO, mailRecipientName, true)
-                  }
-                  className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-[#047857] bg-[#ECFDF5] px-3 py-1.5 text-[11px] font-semibold text-[#047857] hover:bg-[#047857] hover:text-white transition-colors cursor-pointer"
-                  title={`Save this greeting name permanently for all POs of ${mailModalPO.supplierName}`}
-                >
-                  <Save className="h-3.5 w-3.5" />
-                  <span>Save for Supplier</span>
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className={labelCls}>Auto-Generated Email Body</label>
-                <button
-                  type="button"
-                  onClick={() => {
-                    saveSupplierGreetingPermanently(mailModalPO, mailRecipientName, false);
-                    void copyTextToClipboard(
-                      mailBodyText,
-                      `Saved greeting for ${mailModalPO.supplierName} & copied mail body.`,
-                      mailModalPO.id
-                    );
-                  }}
-                  className="inline-flex items-center gap-1 rounded bg-[#047857] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#065F46] cursor-pointer"
-                >
-                  <Copy className="h-3 w-3" />
-                  <span>Copy Mail Text</span>
-                </button>
-              </div>
-              <textarea
-                rows={6}
-                value={mailBodyText}
-                onChange={(e) => setMailBodyText(e.target.value)}
-                className="w-full rounded-lg border border-[#94A3B8] bg-white p-3 font-sans text-xs leading-relaxed text-[#0F172A] focus:outline-none focus:border-[#047857] focus:ring-2 focus:ring-[#047857]/20"
-              />
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setMailModalPO(null)}
-                className="rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#334155] hover:bg-[#F1F5F9]"
-              >
-                Close
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  saveSupplierGreetingPermanently(mailModalPO, mailRecipientName, false);
-                  void copyTextToClipboard(
-                    mailBodyText,
-                    `Saved "${mailRecipientName.trim()}" for ${mailModalPO.supplierName} & copied mail!`,
-                    mailModalPO.id
-                  );
-                  setMailModalPO(null);
-                }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#9E1B32] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#7D1527] cursor-pointer"
-              >
-                <Copy className="h-3.5 w-3.5" />
-                <span>Save &amp; Copy Mail</span>
-              </button>
-            </div>
-          </div>
-        )}
-      </Modal>
+        onDraftPrepared={markMailDraftPrepared}
+      />
 
       <SpecificPoChangeRequestModal
         open={Boolean(poChangeDraft) || standalonePoChangeOpen}

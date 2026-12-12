@@ -146,6 +146,8 @@ CREATE OR ALTER PROCEDURE erp.usp_Master_UpsertSupplier
     @LeadTimeWd     INT           = 7,
     @Rating         DECIMAL(4,2)  = 4.5,
     @ApprovalStatus NVARCHAR(30)  = N'Approved',
+    @DefaultVdsMode NVARCHAR(20)  = N'excluding',
+    @DefaultTdsMode NVARCHAR(20)  = N'excluding',
     @Remarks        NVARCHAR(500) = NULL,
     @IsDemo         BIT           = 0
 AS
@@ -173,16 +175,18 @@ BEGIN
             LeadTimeWd     = @LeadTimeWd,
             Rating         = @Rating,
             ApprovalStatus = @ApprovalStatus,
+            DefaultVdsMode = @DefaultVdsMode,
+            DefaultTdsMode = @DefaultTdsMode,
             Remarks        = @Remarks,
             IsDemo         = @IsDemo,
             UpdatedAt      = SYSUTCDATETIME()
     WHEN NOT MATCHED THEN
         INSERT (Id, SupplierCode, SupplierName, Address, ContactPerson, Phone, Email, CcEmails,
                 BinNo, TinNo, BankName, BankAccount, RoutingNumber, PaymentTerms, Currency,
-                LeadTimeWd, Rating, ApprovalStatus, Remarks, IsDemo)
+                LeadTimeWd, Rating, ApprovalStatus, DefaultVdsMode, DefaultTdsMode, Remarks, IsDemo)
         VALUES (@Id, @SupplierCode, @SupplierName, @Address, @ContactPerson, @Phone, @Email, @CcEmails,
                 @BinNo, @TinNo, @BankName, @BankAccount, @RoutingNumber, @PaymentTerms, @Currency,
-                @LeadTimeWd, @Rating, @ApprovalStatus, @Remarks, @IsDemo);
+                @LeadTimeWd, @Rating, @ApprovalStatus, @DefaultVdsMode, @DefaultTdsMode, @Remarks, @IsDemo);
 END
 GO
 

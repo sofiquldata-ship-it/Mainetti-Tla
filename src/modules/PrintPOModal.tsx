@@ -13,7 +13,8 @@ import {
 import { Modal } from '../components/ui/Modal';
 import { StatusBadge, getToneForStatus } from '../components/ui/StatusBadge';
 import { useErp } from '../context/ErpContext';
-import { SupplierPO } from '../types/erp';
+import { SupplierPO, TaxInclusionMode } from '../types/erp';
+import { deriveLegacyVdsTdsMode, formatPoTaxSummary } from '../utils/calculations';
 import { buildOfficialPODocument, downloadSupplierPOPdf } from '../utils/poDocument';
 import { MAINETTI_COMPANY_LOGO_PATH, normalizeUploadedLogoDataUrl } from '../utils/companyLogo';
 
@@ -64,14 +65,16 @@ export const PrintPOModal: React.FC<PrintPOModalProps> = ({ po, onClose }) => {
     notify('Reverted to default company logo.', 'info');
   };
 
-  const handleSetVdsTdsMode = (nextMode: 'excluding' | 'including') => {
-    if ((activePo.vdsTdsMode || 'excluding') === nextMode) return;
+  const handleSetTaxModes = (nextVds: TaxInclusionMode, nextTds: TaxInclusionMode) => {
+    if (doc.vdsMode === nextVds && doc.tdsMode === nextTds) return;
     upsertSupplierPO({
       ...activePo,
-      vdsTdsMode: nextMode,
+      vdsMode: nextVds,
+      tdsMode: nextTds,
+      vdsTdsMode: deriveLegacyVdsTdsMode(nextVds, nextTds),
     });
     notify(
-      `Updated PO ${activePo.poNumber} term #7 to "${nextMode} VDS & TDS."`,
+      `Updated PO ${activePo.poNumber} tax terms to ${formatPoTaxSummary(nextVds, nextTds)}.`,
       'success'
     );
   };
@@ -112,32 +115,63 @@ export const PrintPOModal: React.FC<PrintPOModalProps> = ({ po, onClose }) => {
               <RotateCcw className="h-3 w-3" />
             </button>
           )}
-          <div
-            className="inline-flex items-center rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] p-0.5 text-[11px] font-semibold"
-            title="Switch Term #7 between Excluding and Including VDS & TDS"
-          >
-            <button
-              type="button"
-              onClick={() => handleSetVdsTdsMode('excluding')}
-              className={`rounded-md px-2.5 py-1 transition-colors cursor-pointer ${
-                doc.vdsTdsMode === 'excluding'
-                  ? 'bg-[#9E1B32] text-white shadow-2xs'
-                  : 'text-[#475569] hover:text-[#0F172A]'
-              }`}
+          <div className="inline-flex flex-wrap items-center gap-1.5">
+            <div
+              className="inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-1.5 py-0.5 text-[11px] font-semibold"
+              title="Switch PO VDS Term"
             >
-              Excluding VDS &amp; TDS
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSetVdsTdsMode('including')}
-              className={`rounded-md px-2.5 py-1 transition-colors cursor-pointer ${
-                doc.vdsTdsMode === 'including'
-                  ? 'bg-[#047857] text-white shadow-2xs'
-                  : 'text-[#475569] hover:text-[#0F172A]'
-              }`}
+              <span className="text-[10px] font-bold text-[#475569]">VDS:</span>
+              <button
+                type="button"
+                onClick={() => handleSetTaxModes('excluding', doc.tdsMode)}
+                className={`rounded-md px-2 py-0.5 whitespace-nowrap transition-colors cursor-pointer ${
+                  doc.vdsMode === 'excluding'
+                    ? 'bg-[#9E1B32] text-white shadow-2xs'
+                    : 'text-[#475569] hover:text-[#0F172A]'
+                }`}
+              >
+                Excl
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSetTaxModes('including', doc.tdsMode)}
+                className={`rounded-md px-2 py-0.5 whitespace-nowrap transition-colors cursor-pointer ${
+                  doc.vdsMode === 'including'
+                    ? 'bg-[#047857] text-white shadow-2xs'
+                    : 'text-[#475569] hover:text-[#0F172A]'
+                }`}
+              >
+                Incl
+              </button>
+            </div>
+            <div
+              className="inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-1.5 py-0.5 text-[11px] font-semibold"
+              title="Switch PO TDS Term"
             >
-              Including VDS &amp; TDS
-            </button>
+              <span className="text-[10px] font-bold text-[#475569]">TDS:</span>
+              <button
+                type="button"
+                onClick={() => handleSetTaxModes(doc.vdsMode, 'excluding')}
+                className={`rounded-md px-2 py-0.5 whitespace-nowrap transition-colors cursor-pointer ${
+                  doc.tdsMode === 'excluding'
+                    ? 'bg-[#9E1B32] text-white shadow-2xs'
+                    : 'text-[#475569] hover:text-[#0F172A]'
+                }`}
+              >
+                Excl
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSetTaxModes(doc.vdsMode, 'including')}
+                className={`rounded-md px-2 py-0.5 whitespace-nowrap transition-colors cursor-pointer ${
+                  doc.tdsMode === 'including'
+                    ? 'bg-[#047857] text-white shadow-2xs'
+                    : 'text-[#475569] hover:text-[#0F172A]'
+                }`}
+              >
+                Incl
+              </button>
+            </div>
           </div>
           <StatusBadge label={doc.poStatus} tone={getToneForStatus(doc.poStatus)} />
           <button
@@ -433,19 +467,73 @@ export const PrintPOModal: React.FC<PrintPOModalProps> = ({ po, onClose }) => {
                   ))}
                   <p>
                     7. The price mentioned in this Purchase Order is{' '}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleSetVdsTdsMode(
-                          doc.vdsTdsMode === 'excluding' ? 'including' : 'excluding'
-                        )
-                      }
-                      title="Click to toggle between excluding and including VDS & TDS"
-                      className="inline-flex items-center rounded border border-[#CBD5E1] bg-[#F8FAFC] px-1.5 py-0.2 font-semibold text-[#9E1B32] hover:border-[#9E1B32] hover:bg-[#FFF1F2] transition-colors cursor-pointer print:border-0 print:bg-transparent print:p-0 print:font-normal print:text-[#334155]"
-                    >
-                      {doc.vdsTdsMode} VDS &amp; TDS.
-                    </button>
+                    {doc.vdsMode === doc.tdsMode ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleSetTaxModes(
+                              doc.vdsMode === 'excluding' ? 'including' : 'excluding',
+                              doc.tdsMode
+                            )
+                          }
+                          title="Click to toggle VDS (Excluding / Including)"
+                          className="inline-flex items-center rounded border border-[#CBD5E1] bg-[#F8FAFC] px-1 py-0.2 font-semibold text-[#9E1B32] hover:border-[#9E1B32] hover:bg-[#FFF1F2] transition-colors cursor-pointer print:border-0 print:bg-transparent print:p-0 print:font-normal print:text-[#334155]"
+                        >
+                          {doc.vdsMode} VDS
+                        </button>
+                        {' & '}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleSetTaxModes(
+                              doc.vdsMode,
+                              doc.tdsMode === 'excluding' ? 'including' : 'excluding'
+                            )
+                          }
+                          title="Click to toggle TDS (Excluding / Including)"
+                          className="inline-flex items-center rounded border border-[#CBD5E1] bg-[#F8FAFC] px-1 py-0.2 font-semibold text-[#9E1B32] hover:border-[#9E1B32] hover:bg-[#FFF1F2] transition-colors cursor-pointer print:border-0 print:bg-transparent print:p-0 print:font-normal print:text-[#334155]"
+                        >
+                          TDS
+                        </button>
+                        .
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleSetTaxModes(
+                              doc.vdsMode === 'excluding' ? 'including' : 'excluding',
+                              doc.tdsMode
+                            )
+                          }
+                          title="Click to toggle VDS (Excluding / Including)"
+                          className="inline-flex items-center rounded border border-[#CBD5E1] bg-[#F8FAFC] px-1 py-0.2 font-semibold text-[#9E1B32] hover:border-[#9E1B32] hover:bg-[#FFF1F2] transition-colors cursor-pointer print:border-0 print:bg-transparent print:p-0 print:font-normal print:text-[#334155]"
+                        >
+                          {doc.vdsMode} VDS
+                        </button>
+                        {' and '}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleSetTaxModes(
+                              doc.vdsMode,
+                              doc.tdsMode === 'excluding' ? 'including' : 'excluding'
+                            )
+                          }
+                          title="Click to toggle TDS (Excluding / Including)"
+                          className="inline-flex items-center rounded border border-[#CBD5E1] bg-[#F8FAFC] px-1 py-0.2 font-semibold text-[#9E1B32] hover:border-[#9E1B32] hover:bg-[#FFF1F2] transition-colors cursor-pointer print:border-0 print:bg-transparent print:p-0 print:font-normal print:text-[#334155]"
+                        >
+                          {doc.tdsMode} TDS
+                        </button>
+                        .
+                      </>
+                    )}
                   </p>
+                  {doc.termsList.slice(7).map((term) => (
+                    <p key={term}>{term}</p>
+                  ))}
                 </div>
               </div>
 

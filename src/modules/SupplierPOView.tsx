@@ -31,11 +31,14 @@ import { POStatus, SupplierPO, SupplierPOLine } from '../types/erp';
 import { FORM_INPUT_CLS, FORM_LABEL_CLS } from '../utils/uiStyles';
 import {
   canChangePiSupplier,
+  deriveLegacyVdsTdsMode,
   formatCurrencyUsd,
   formatDate,
   formatNumber,
   getNextPONumber,
   isCustomerPiApproved,
+  resolvePoTaxModes,
+  resolveSupplierDefaultTaxModes,
 } from '../utils/calculations';
 import { computePoChangeDiff, isPoApprovalLocked } from '../utils/poChangeGuard';
 import { downloadSupplierPOPdf } from '../utils/poDocument';
@@ -286,7 +289,9 @@ export const SupplierPOView: React.FC = () => {
       return;
     }
 
-    const supMaster = state.supplierMasters.find((s) => s.name === supplierName.trim());
+    const supMaster = state.supplierMasters.find(
+      (s) => s.name.trim().toUpperCase() === supplierName.trim().toUpperCase()
+    );
     if (supMaster && supMaster.approvalStatus !== 'Approved') {
       notify(`Blocked: Supplier ${supMaster.name} is "${supMaster.approvalStatus}" (must be Approved).`, 'error');
       return;
@@ -313,6 +318,10 @@ export const SupplierPOView: React.FC = () => {
         ]
       : existing?.amendments || [];
 
+    const resolvedTax = existing
+      ? resolvePoTaxModes(existing)
+      : resolveSupplierDefaultTaxModes(supMaster);
+
     const po: SupplierPO = {
       id: editingId || `po-${Date.now()}`,
       poNumber: poNumber.trim(),
@@ -327,6 +336,9 @@ export const SupplierPOView: React.FC = () => {
       supplierEmail: supplierEmail.trim(),
       deliverTo: deliverTo.trim(),
       expectedDeliveryDate,
+      vdsMode: resolvedTax.vdsMode,
+      tdsMode: resolvedTax.tdsMode,
+      vdsTdsMode: deriveLegacyVdsTdsMode(resolvedTax.vdsMode, resolvedTax.tdsMode),
       conversionRate: Number(conversionRate) || 120,
       status: existing?.status || 'Draft',
       createdBy: existing?.createdBy || currentUser.fullName,

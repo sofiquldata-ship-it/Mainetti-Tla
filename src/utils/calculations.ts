@@ -16,6 +16,7 @@ import {
   LabelType,
   PIStatus,
   PermissionAction,
+  PoVdsTdsMode,
   PriceBookItem,
   PurchaseRequisition,
   RetailerMaster,
@@ -27,6 +28,7 @@ import {
   SupplierMaster,
   SupplierPO,
   SupplierPayment,
+  TaxInclusionMode,
 } from '../types/erp';
 
 const APPROVED_PI_STATUSES: ReadonlySet<PIStatus> = new Set([
@@ -158,11 +160,74 @@ export function calculateSupplierPriceTax(params: {
   };
 }
 
+export function resolveSupplierDefaultTaxModes(
+  supplier?: Pick<SupplierMaster, 'defaultVdsMode' | 'defaultTdsMode'> | null
+): { vdsMode: TaxInclusionMode; tdsMode: TaxInclusionMode } {
+  return {
+    vdsMode: supplier?.defaultVdsMode === 'including' ? 'including' : 'excluding',
+    tdsMode: supplier?.defaultTdsMode === 'including' ? 'including' : 'excluding',
+  };
+}
+
+export function resolvePoTaxModes(
+  po?: Pick<SupplierPO, 'vdsMode' | 'tdsMode' | 'vdsTdsMode'> | null
+): { vdsMode: TaxInclusionMode; tdsMode: TaxInclusionMode } {
+  const legacyFallback: TaxInclusionMode =
+    po?.vdsTdsMode === 'including' ? 'including' : 'excluding';
+  const vdsMode: TaxInclusionMode =
+    po?.vdsMode === 'including' || po?.vdsMode === 'excluding'
+      ? po.vdsMode
+      : legacyFallback;
+  const tdsMode: TaxInclusionMode =
+    po?.tdsMode === 'including' || po?.tdsMode === 'excluding'
+      ? po.tdsMode
+      : legacyFallback;
+  return { vdsMode, tdsMode };
+}
+
+export function deriveLegacyVdsTdsMode(
+  vdsMode: TaxInclusionMode,
+  tdsMode: TaxInclusionMode
+): PoVdsTdsMode {
+  if (vdsMode === 'including' && tdsMode === 'including') return 'including';
+  if (vdsMode === 'excluding' && tdsMode === 'excluding') return 'excluding';
+  return 'mixed';
+}
+
+export function formatPoTaxSummary(
+  vdsMode: TaxInclusionMode,
+  tdsMode: TaxInclusionMode
+): string {
+  if (vdsMode === 'excluding' && tdsMode === 'excluding') return 'Excluding VDS & TDS';
+  if (vdsMode === 'including' && tdsMode === 'including') return 'Including VDS & TDS';
+  return `VDS ${vdsMode === 'including' ? 'Incl' : 'Excl'} · TDS ${
+    tdsMode === 'including' ? 'Incl' : 'Excl'
+  }`;
+}
+
+export function formatPoTerm7Sentence(
+  vdsMode: TaxInclusionMode,
+  tdsMode: TaxInclusionMode
+): string {
+  if (vdsMode === 'excluding' && tdsMode === 'excluding') {
+    return '7. The price mentioned in this Purchase Order is excluding VDS & TDS.';
+  }
+  if (vdsMode === 'including' && tdsMode === 'including') {
+    return '7. The price mentioned in this Purchase Order is including VDS & TDS.';
+  }
+  if (vdsMode === 'excluding' && tdsMode === 'including') {
+    return '7. The price mentioned in this Purchase Order is excluding VDS and including TDS.';
+  }
+  return '7. The price mentioned in this Purchase Order is including VDS and excluding TDS.';
+}
+
 export function calculateBillPayable(params: {
   billedAmountUsd: number;
   financeUsdToBdtRate: number;
   vdsPct?: number;
   tdsPct?: number;
+  applyVds?: boolean;
+  applyTds?: boolean;
 }): {
   grossBdt: number;
   vdsBdt: number;
@@ -171,9 +236,11 @@ export function calculateBillPayable(params: {
 } {
   const vdsRate = (params.vdsPct ?? 10) / 100;
   const tdsRate = (params.tdsPct ?? 5) / 100;
+  const applyVds = params.applyVds !== false;
+  const applyTds = params.applyTds !== false;
   const grossBdt = Math.max(0, params.billedAmountUsd) * Math.max(0, params.financeUsdToBdtRate);
-  const vdsBdt = grossBdt * vdsRate;
-  const tdsBdt = grossBdt * tdsRate;
+  const vdsBdt = applyVds ? grossBdt * vdsRate : 0;
+  const tdsBdt = applyTds ? grossBdt * tdsRate : 0;
   const netPayableBdt = Math.max(0, grossBdt - vdsBdt - tdsBdt);
   return { grossBdt, vdsBdt, tdsBdt, netPayableBdt };
 }

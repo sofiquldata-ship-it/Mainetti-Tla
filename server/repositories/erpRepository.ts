@@ -22,6 +22,7 @@ import type {
   ImportBatchRecord,
   PIRevisionEntry,
   POAmendmentEntry,
+  PoVdsTdsMode,
   PriceBookItem,
   ProductOptionCategory,
   ProductOptionMaster,
@@ -36,6 +37,7 @@ import type {
   SupplierPOLine,
   SupplierPayment,
   SupplierPaymentAllocation,
+  TaxInclusionMode,
   VehicleMaster,
   WarehouseMaster,
 } from '../../src/types/erp.ts';
@@ -55,6 +57,23 @@ const optNum = (v: unknown): number | undefined => {
   return Number.isFinite(n) ? n : undefined;
 };
 const bool = (v: unknown): boolean => Boolean(v);
+
+function resolveServerPoTaxModes(
+  vdsModeRaw: unknown,
+  tdsModeRaw: unknown,
+  legacyRaw: unknown
+): { vdsMode: TaxInclusionMode; tdsMode: TaxInclusionMode; vdsTdsMode: PoVdsTdsMode } {
+  const legacy = str(legacyRaw, 'excluding').trim().toLowerCase();
+  const fallback: TaxInclusionMode = legacy === 'including' ? 'including' : 'excluding';
+  const vdsNorm = str(vdsModeRaw).trim().toLowerCase();
+  const tdsNorm = str(tdsModeRaw).trim().toLowerCase();
+  const vdsMode: TaxInclusionMode =
+    vdsNorm === 'including' || vdsNorm === 'excluding' ? vdsNorm : fallback;
+  const tdsMode: TaxInclusionMode =
+    tdsNorm === 'including' || tdsNorm === 'excluding' ? tdsNorm : fallback;
+  const vdsTdsMode: PoVdsTdsMode = vdsMode === tdsMode ? vdsMode : 'mixed';
+  return { vdsMode, tdsMode, vdsTdsMode };
+}
 
 function parseJsonSafe<T>(raw: unknown): T | undefined {
   if (typeof raw !== 'string' || !raw.trim()) return undefined;
@@ -155,6 +174,8 @@ export async function upsertSupplierInSql(
     .input('LeadTimeWd', sql.Int, Math.round(num(s.leadTimeWd, 7)))
     .input('Rating', sql.Decimal(4, 2), num(s.rating, 4.5))
     .input('ApprovalStatus', sql.NVarChar(30), str(s.approvalStatus, 'Approved'))
+    .input('DefaultVdsMode', sql.NVarChar(20), s.defaultVdsMode === 'including' ? 'including' : 'excluding')
+    .input('DefaultTdsMode', sql.NVarChar(20), s.defaultTdsMode === 'including' ? 'including' : 'excluding')
     .input('Remarks', sql.NVarChar(500), s.remarks ?? null)
     .input('IsDemo', sql.Bit, bool(s.isDemo))
     .execute('erp.usp_Master_UpsertSupplier');
@@ -645,6 +666,8 @@ export async function loadFullErpStateFromSql(): Promise<ErpDatabaseState> {
     leadTimeWd: num(r.LeadTimeWd, 7),
     rating: num(r.Rating, 4.5),
     approvalStatus: (str(r.ApprovalStatus, 'Approved') as SupplierMaster['approvalStatus']),
+    defaultVdsMode: (str(r.DefaultVdsMode, 'excluding') === 'including' ? 'including' : 'excluding') as TaxInclusionMode,
+    defaultTdsMode: (str(r.DefaultTdsMode, 'excluding') === 'including' ? 'including' : 'excluding') as TaxInclusionMode,
     remarks: optStr(r.Remarks),
     isDemo: bool(r.IsDemo),
   }));
@@ -978,7 +1001,7 @@ export async function loadFullErpStateFromSql(): Promise<ErpDatabaseState> {
     currency: (str(r.Currency, 'USD') as CurrencyCode),
     paymentTerms: optStr(r.PaymentTerms),
     deliveryTerms: optStr(r.DeliveryTerms),
-    vdsTdsMode: (str(r.VdsTdsMode, 'excluding') as 'excluding' | 'including'),
+    ...resolveServerPoTaxModes(r.VdsMode, r.TdsMode, r.VdsTdsMode),
     conversionRate: num(r.ConversionRate, 120),
     status: (str(r.Status, 'Draft') as SupplierPO['status']),
     createdBy: optStr(r.CreatedBy),
@@ -1749,6 +1772,7 @@ export async function saveFullErpStateToSql(state: ErpDatabaseState): Promise<vo
 
     // 3C. Supplier POs + Lines + Amendments + Approval History
     for (const po of state.supplierPOs || []) {
+      const poTax = resolveServerPoTaxModes(po.vdsMode, po.tdsMode, po.vdsTdsMode);
       await tx
         .request()
         .input('Id', sql.NVarChar(64), str(po.id))
@@ -1767,7 +1791,9 @@ export async function saveFullErpStateToSql(state: ErpDatabaseState): Promise<vo
         .input('Currency', sql.NVarChar(10), str(po.currency, 'USD'))
         .input('PaymentTerms', sql.NVarChar(220), po.paymentTerms ?? null)
         .input('DeliveryTerms', sql.NVarChar(220), po.deliveryTerms ?? null)
-        .input('VdsTdsMode', sql.NVarChar(20), str(po.vdsTdsMode, 'excluding'))
+        .input('VdsTdsMode', sql.NVarChar(20), poTax.vdsTdsMode)
+        .input('VdsMode', sql.NVarChar(20), poTax.vdsMode)
+        .input('TdsMode', sql.NVarChar(20), poTax.tdsMode)
         .input('ConversionRate', sql.Decimal(12, 4), num(po.conversionRate, 120))
         .input('Status', sql.NVarChar(40), str(po.status, 'Draft'))
         .input('CreatedBy', sql.NVarChar(150), po.createdBy ?? null)
@@ -1785,13 +1811,13 @@ export async function saveFullErpStateToSql(state: ErpDatabaseState): Promise<vo
           INSERT INTO erp.Trans_SupplierPO_Header (
             Id, PoNumber, PoDate, PiId, PiNumber, PrNumber, Retailer, SupplierName, SupplierAddress,
             SupplierContact, SupplierEmail, DeliverTo, ExpectedDeliveryDate, Currency, PaymentTerms,
-            DeliveryTerms, VdsTdsMode, ConversionRate, Status, CreatedBy, ApprovedBy, IssuedAt,
+            DeliveryTerms, VdsTdsMode, VdsMode, TdsMode, ConversionRate, Status, CreatedBy, ApprovedBy, IssuedAt,
             AcknowledgedAt, SupplierConfirmRef, ReprintCount, TotalQty, TotalAmountUsd, TotalPackets,
             CreatedAt, IsDemo
           ) VALUES (
             @Id, @PoNumber, @PoDate, @PiId, @PiNumber, @PrNumber, @Retailer, @SupplierName, @SupplierAddress,
             @SupplierContact, @SupplierEmail, @DeliverTo, @ExpectedDeliveryDate, @Currency, @PaymentTerms,
-            @DeliveryTerms, @VdsTdsMode, @ConversionRate, @Status, @CreatedBy, @ApprovedBy, @IssuedAt,
+            @DeliveryTerms, @VdsTdsMode, @VdsMode, @TdsMode, @ConversionRate, @Status, @CreatedBy, @ApprovedBy, @IssuedAt,
             @AcknowledgedAt, @SupplierConfirmRef, @ReprintCount, @TotalQty, @TotalAmountUsd, @TotalPackets,
             @CreatedAt, @IsDemo
           )

@@ -6,7 +6,12 @@ import {
   SupplierPO,
   SupplierPOLine,
 } from '../types/erp';
-import { formatCurrencyUsd, formatDateTime, formatNumber } from './calculations';
+import {
+  formatCurrencyUsd,
+  formatDateTime,
+  formatNumber,
+  resolvePoTaxModes,
+} from './calculations';
 
 export const PO_CHANGE_CONTROL_MODULE = 'PO Change Control';
 
@@ -154,13 +159,25 @@ export function computePoChangeDiff(prev: SupplierPO, next: SupplierPO): PoChang
     });
   }
 
-  if (normStr(prev.vdsTdsMode || 'excluding') !== normStr(next.vdsTdsMode || 'excluding')) {
+  const prevTax = resolvePoTaxModes(prev);
+  const nextTax = resolvePoTaxModes(next);
+  if (prevTax.vdsMode !== nextTax.vdsMode) {
     hasCommercialChanges = true;
     changes.push({
       section: 'Header & Supplier',
-      field: 'VDS/TDS Mode',
-      oldValue: prev.vdsTdsMode || 'excluding',
-      newValue: next.vdsTdsMode || 'excluding',
+      field: 'PO VDS Mode',
+      oldValue: prevTax.vdsMode,
+      newValue: nextTax.vdsMode,
+      isCommercial: true,
+    });
+  }
+  if (prevTax.tdsMode !== nextTax.tdsMode) {
+    hasCommercialChanges = true;
+    changes.push({
+      section: 'Header & Supplier',
+      field: 'PO TDS Mode',
+      oldValue: prevTax.tdsMode,
+      newValue: nextTax.tdsMode,
       isCommercial: true,
     });
   }

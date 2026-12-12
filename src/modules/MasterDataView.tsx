@@ -20,15 +20,18 @@ import {
   ProductOptionCategory,
   RetailerMaster,
   SupplierMaster,
+  TaxInclusionMode,
   VehicleMaster,
   WarehouseMaster,
 } from '../types/erp';
 import {
   formatCurrencyUsd,
   formatNumber,
+  formatPoTaxSummary,
   getNextCustomerCode,
   getNextRetailerCode,
   getNextSupplierCode,
+  resolveSupplierDefaultTaxModes,
 } from '../utils/calculations';
 import { FORM_INPUT_CLS } from '../utils/uiStyles';
 import { ProductOptionsPanel } from './ProductOptionsPanel';
@@ -186,6 +189,8 @@ export const MasterDataView: React.FC = () => {
     leadTimeWd: 7,
     rating: 4.5,
     approvalStatus: 'Approved',
+    defaultVdsMode: 'excluding',
+    defaultTdsMode: 'excluding',
     remarks: '',
   });
 
@@ -361,6 +366,8 @@ export const MasterDataView: React.FC = () => {
       leadTimeWd: 7,
       rating: 4.5,
       approvalStatus: 'Approved',
+      defaultVdsMode: 'excluding',
+      defaultTdsMode: 'excluding',
       remarks: '',
     });
   };
@@ -659,7 +666,12 @@ export const MasterDataView: React.FC = () => {
           <p className="font-medium text-[#0F172A]">
             {r.contactPerson || '—'} {r.phone ? `· ${r.phone}` : ''}
           </p>
-          <p className="text-[#64748B]">{r.email || '—'}</p>
+          <p className="text-[#64748B]">To: {r.email || '—'}</p>
+          {r.ccEmails ? (
+            <p className="text-[11px] text-[#64748B] truncate max-w-[230px]" title={r.ccEmails}>
+              CC: {r.ccEmails}
+            </p>
+          ) : null}
         </div>
       ),
     },
@@ -688,6 +700,28 @@ export const MasterDataView: React.FC = () => {
       render: (r) => <span className="font-mono-tabular font-semibold">{r.rating.toFixed(1)} / 5</span>,
     },
     {
+      key: 'taxDefault',
+      header: 'Default PO VDS / TDS',
+      sortValue: (r) => {
+        const { vdsMode, tdsMode } = resolveSupplierDefaultTaxModes(r);
+        return formatPoTaxSummary(vdsMode, tdsMode);
+      },
+      render: (r) => {
+        const { vdsMode, tdsMode } = resolveSupplierDefaultTaxModes(r);
+        return (
+          <div className="text-[11px] font-medium whitespace-nowrap">
+            <span className={vdsMode === 'including' ? 'text-[#047857] font-semibold' : 'text-[#64748B]'}>
+              VDS: {vdsMode === 'including' ? 'Incl' : 'Excl'}
+            </span>
+            <span className="mx-1 text-[#CBD5E1]">·</span>
+            <span className={tdsMode === 'including' ? 'text-[#047857] font-semibold' : 'text-[#64748B]'}>
+              TDS: {tdsMode === 'including' ? 'Incl' : 'Excl'}
+            </span>
+          </div>
+        );
+      },
+    },
+    {
       key: 'status',
       header: 'Approval',
       render: (r) => <StatusBadge label={r.approvalStatus} tone={getToneForStatus(r.approvalStatus)} />,
@@ -703,6 +737,7 @@ export const MasterDataView: React.FC = () => {
             onClick={() => {
               setFormOpen(true);
               setEditingSupplierId(r.id);
+              const taxDef = resolveSupplierDefaultTaxModes(r);
               setSupForm({
                 name: r.name,
                 address: r.address,
@@ -720,6 +755,8 @@ export const MasterDataView: React.FC = () => {
                 leadTimeWd: r.leadTimeWd,
                 rating: r.rating,
                 approvalStatus: r.approvalStatus,
+                defaultVdsMode: taxDef.vdsMode,
+                defaultTdsMode: taxDef.tdsMode,
                 remarks: r.remarks || '',
               });
               window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1181,16 +1218,15 @@ export const MasterDataView: React.FC = () => {
                   children: (
                     <ArrangeableFieldGrid
                       layoutId="master-data:customers-form"
-                      gridClassName="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-4 gap-y-3"
+                      gridClassName="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-x-4 gap-y-2.5"
                       items={[
                         {
                           key: 'name',
                           label: 'Customer Name *',
-                          className: 'sm:col-span-2',
+                          className: 'sm:col-span-2 lg:col-span-4',
                           render: () => (
                             <input
                               type="text"
-                              placeholder="e.g. Medlar Apparels Ltd."
                               value={custForm.name}
                               onChange={(e) => setCustForm({ ...custForm, name: e.target.value })}
                               className={inputCls}
@@ -1200,10 +1236,10 @@ export const MasterDataView: React.FC = () => {
                         {
                           key: 'city',
                           label: 'City / Industrial Zone',
+                          className: 'lg:col-span-2',
                           render: () => (
                             <input
                               type="text"
-                              placeholder="e.g. Savar, Dhaka"
                               value={custForm.city}
                               onChange={(e) => setCustForm({ ...custForm, city: e.target.value })}
                               className={inputCls}
@@ -1211,31 +1247,12 @@ export const MasterDataView: React.FC = () => {
                           ),
                         },
                         {
-                          key: 'status',
-                          label: 'Status',
-                          render: () => (
-                            <select
-                              value={custForm.status}
-                              onChange={(e) =>
-                                setCustForm({
-                                  ...custForm,
-                                  status: e.target.value as 'Active' | 'Inactive',
-                                })
-                              }
-                              className={inputCls}
-                            >
-                              <option value="Active">Active</option>
-                              <option value="Inactive">Inactive</option>
-                            </select>
-                          ),
-                        },
-                        {
                           key: 'contactPerson',
                           label: 'Contact Person',
+                          className: 'lg:col-span-2',
                           render: () => (
                             <input
                               type="text"
-                              placeholder="Merchandiser / Buyer rep"
                               value={custForm.contactPerson}
                               onChange={(e) =>
                                 setCustForm({ ...custForm, contactPerson: e.target.value })
@@ -1247,12 +1264,11 @@ export const MasterDataView: React.FC = () => {
                         {
                           key: 'phoneEmail',
                           label: 'Phone & Email',
-                          className: 'sm:col-span-2',
+                          className: 'sm:col-span-2 lg:col-span-4',
                           render: () => (
                             <div className="grid grid-cols-2 gap-2">
                               <input
                                 type="text"
-                                placeholder="+880 17XX-XXXXXX"
                                 value={custForm.phone}
                                 onChange={(e) =>
                                   setCustForm({ ...custForm, phone: e.target.value })
@@ -1261,7 +1277,6 @@ export const MasterDataView: React.FC = () => {
                               />
                               <input
                                 type="email"
-                                placeholder="merchandiser@factory.com"
                                 value={custForm.email}
                                 onChange={(e) =>
                                   setCustForm({ ...custForm, email: e.target.value })
@@ -1272,13 +1287,84 @@ export const MasterDataView: React.FC = () => {
                           ),
                         },
                         {
+                          key: 'billingAddress',
+                          label: 'Billing Address',
+                          className: 'sm:col-span-2 lg:col-span-6',
+                          render: () => (
+                            <input
+                              type="text"
+                              value={custForm.billingAddress}
+                              onChange={(e) =>
+                                setCustForm({ ...custForm, billingAddress: e.target.value })
+                              }
+                              className={inputCls}
+                            />
+                          ),
+                        },
+                        {
+                          key: 'deliveryAddress',
+                          label: 'Factory Delivery Address',
+                          className: 'sm:col-span-2 lg:col-span-6',
+                          render: () => (
+                            <input
+                              type="text"
+                              value={custForm.deliveryAddress}
+                              onChange={(e) =>
+                                setCustForm({ ...custForm, deliveryAddress: e.target.value })
+                              }
+                              className={inputCls}
+                            />
+                          ),
+                        },
+                        {
+                          key: 'binNo',
+                          label: 'BIN No',
+                          className: 'lg:col-span-2',
+                          render: () => (
+                            <input
+                              type="text"
+                              value={custForm.binNo}
+                              onChange={(e) => setCustForm({ ...custForm, binNo: e.target.value })}
+                              className={`${inputCls} font-mono-tabular`}
+                            />
+                          ),
+                        },
+                        {
+                          key: 'tinNo',
+                          label: 'TIN No',
+                          className: 'lg:col-span-2',
+                          render: () => (
+                            <input
+                              type="text"
+                              value={custForm.tinNo}
+                              onChange={(e) => setCustForm({ ...custForm, tinNo: e.target.value })}
+                              className={`${inputCls} font-mono-tabular`}
+                            />
+                          ),
+                        },
+                        {
+                          key: 'paymentTerms',
+                          label: 'Default Payment Terms',
+                          className: 'sm:col-span-2 lg:col-span-3',
+                          render: () => (
+                            <input
+                              type="text"
+                              value={custForm.paymentTerms}
+                              onChange={(e) =>
+                                setCustForm({ ...custForm, paymentTerms: e.target.value })
+                              }
+                              className={inputCls}
+                            />
+                          ),
+                        },
+                        {
                           key: 'creditLimitCurrency',
                           label: 'Credit Limit & Currency',
+                          className: 'lg:col-span-3',
                           render: () => (
                             <div className="grid grid-cols-3 gap-1.5">
                               <input
                                 type="number"
-                                placeholder="50000"
                                 value={custForm.creditLimitUsd}
                                 onChange={(e) =>
                                   setCustForm({
@@ -1305,77 +1391,23 @@ export const MasterDataView: React.FC = () => {
                           ),
                         },
                         {
-                          key: 'billingAddress',
-                          label: 'Billing Address',
-                          className: 'sm:col-span-2',
+                          key: 'status',
+                          label: 'Status',
+                          className: 'lg:col-span-2',
                           render: () => (
-                            <input
-                              type="text"
-                              placeholder="Plot, road, industrial zone, billing city"
-                              value={custForm.billingAddress}
+                            <select
+                              value={custForm.status}
                               onChange={(e) =>
-                                setCustForm({ ...custForm, billingAddress: e.target.value })
+                                setCustForm({
+                                  ...custForm,
+                                  status: e.target.value as 'Active' | 'Inactive',
+                                })
                               }
                               className={inputCls}
-                            />
-                          ),
-                        },
-                        {
-                          key: 'deliveryAddress',
-                          label: 'Factory Delivery Address',
-                          className: 'sm:col-span-2',
-                          render: () => (
-                            <input
-                              type="text"
-                              placeholder="Factory gate / receiving store address"
-                              value={custForm.deliveryAddress}
-                              onChange={(e) =>
-                                setCustForm({ ...custForm, deliveryAddress: e.target.value })
-                              }
-                              className={inputCls}
-                            />
-                          ),
-                        },
-                        {
-                          key: 'binNo',
-                          label: 'BIN No',
-                          render: () => (
-                            <input
-                              type="text"
-                              placeholder="13-digit VAT BIN"
-                              value={custForm.binNo}
-                              onChange={(e) => setCustForm({ ...custForm, binNo: e.target.value })}
-                              className={`${inputCls} font-mono-tabular`}
-                            />
-                          ),
-                        },
-                        {
-                          key: 'tinNo',
-                          label: 'TIN No',
-                          render: () => (
-                            <input
-                              type="text"
-                              placeholder="12-digit e-TIN"
-                              value={custForm.tinNo}
-                              onChange={(e) => setCustForm({ ...custForm, tinNo: e.target.value })}
-                              className={`${inputCls} font-mono-tabular`}
-                            />
-                          ),
-                        },
-                        {
-                          key: 'paymentTerms',
-                          label: 'Default Payment Terms',
-                          className: 'sm:col-span-2',
-                          render: () => (
-                            <input
-                              type="text"
-                              placeholder="e.g. LC at 30 Days Sight from Delivery Date"
-                              value={custForm.paymentTerms}
-                              onChange={(e) =>
-                                setCustForm({ ...custForm, paymentTerms: e.target.value })
-                              }
-                              className={inputCls}
-                            />
+                            >
+                              <option value="Active">Active</option>
+                              <option value="Inactive">Inactive</option>
+                            </select>
                           ),
                         },
                       ]}
@@ -1679,13 +1711,26 @@ export const MasterDataView: React.FC = () => {
                         },
                         {
                           key: 'email',
-                          label: 'Primary Email',
+                          label: 'Primary Email (PO Mail To)',
                           render: () => (
                             <input
-                              type="email"
-                              placeholder="sales@supplier.com"
+                              type="text"
+                              placeholder="sales@supplier.com (comma separated)"
                               value={supForm.email}
                               onChange={(e) => setSupForm({ ...supForm, email: e.target.value })}
+                              className={inputCls}
+                            />
+                          ),
+                        },
+                        {
+                          key: 'ccEmails',
+                          label: 'CC Emails (PO Mail CC)',
+                          render: () => (
+                            <input
+                              type="text"
+                              placeholder="cc1@supplier.com, cc2@company.com"
+                              value={supForm.ccEmails}
+                              onChange={(e) => setSupForm({ ...supForm, ccEmails: e.target.value })}
                               className={inputCls}
                             />
                           ),
@@ -1795,6 +1840,69 @@ export const MasterDataView: React.FC = () => {
                               className={inputCls}
                             />
                           ),
+                        },
+                        {
+                          key: 'defaultTaxModes',
+                          label: 'Default PO VDS & TDS Terms',
+                          className: 'sm:col-span-2',
+                          render: () => {
+                            const vdsVal: TaxInclusionMode = supForm.defaultVdsMode || 'excluding';
+                            const tdsVal: TaxInclusionMode = supForm.defaultTdsMode || 'excluding';
+                            return (
+                              <div className="grid grid-cols-2 gap-2">
+                                <div className="flex items-center justify-between gap-1.5 rounded-md border border-[#CBD5E1] bg-[#F8FAFC] px-2 py-1">
+                                  <span className="text-[11px] font-semibold text-[#475569] whitespace-nowrap">
+                                    VDS:
+                                  </span>
+                                  <div className="inline-flex rounded border border-[#CBD5E1] bg-white p-0.5 text-[11px] font-semibold">
+                                    {(['excluding', 'including'] as const).map((m) => (
+                                      <button
+                                        key={m}
+                                        type="button"
+                                        onClick={() =>
+                                          setSupForm({ ...supForm, defaultVdsMode: m })
+                                        }
+                                        className={`rounded px-2 py-0.5 whitespace-nowrap cursor-pointer transition-colors ${
+                                          vdsVal === m
+                                            ? m === 'including'
+                                              ? 'bg-[#047857] text-white'
+                                              : 'bg-[#9E1B32] text-white'
+                                            : 'text-[#475569] hover:text-[#0F172A]'
+                                        }`}
+                                      >
+                                        {m === 'excluding' ? 'Excl' : 'Incl'}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                                <div className="flex items-center justify-between gap-1.5 rounded-md border border-[#CBD5E1] bg-[#F8FAFC] px-2 py-1">
+                                  <span className="text-[11px] font-semibold text-[#475569] whitespace-nowrap">
+                                    TDS:
+                                  </span>
+                                  <div className="inline-flex rounded border border-[#CBD5E1] bg-white p-0.5 text-[11px] font-semibold">
+                                    {(['excluding', 'including'] as const).map((m) => (
+                                      <button
+                                        key={m}
+                                        type="button"
+                                        onClick={() =>
+                                          setSupForm({ ...supForm, defaultTdsMode: m })
+                                        }
+                                        className={`rounded px-2 py-0.5 whitespace-nowrap cursor-pointer transition-colors ${
+                                          tdsVal === m
+                                            ? m === 'including'
+                                              ? 'bg-[#047857] text-white'
+                                              : 'bg-[#9E1B32] text-white'
+                                            : 'text-[#475569] hover:text-[#0F172A]'
+                                        }`}
+                                      >
+                                        {m === 'excluding' ? 'Excl' : 'Incl'}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          },
                         },
                       ]}
                     />

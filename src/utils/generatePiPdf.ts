@@ -56,7 +56,10 @@ function drawCompanyLogo(pdf: jsPDF, x: number, y: number, logoDataUri?: string)
   }
 }
 
-export const generateCustomerPiPdf = (pi: CustomerPI, settings: ErpSettings) => {
+function buildCustomerPiJsPdf(
+  pi: CustomerPI,
+  settings: ErpSettings
+): { doc: jsPDF; fileName: string } {
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -747,7 +750,19 @@ export const generateCustomerPiPdf = (pi: CustomerPI, settings: ErpSettings) => 
     });
   }
 
-  // Save crisp A4 PDF
   const safeFileName = `PI-${(pi.piNumber || 'Document').replace(/[^a-zA-Z0-9_-]+/g, '-')}.pdf`;
-  doc.save(safeFileName);
+  return { doc, fileName: safeFileName };
+}
+
+export const buildCustomerPiPdfBlob = (
+  pi: CustomerPI,
+  settings: ErpSettings
+): { blob: Blob; fileName: string } => {
+  const { doc, fileName } = buildCustomerPiJsPdf(pi, settings);
+  return { blob: doc.output('blob'), fileName };
+};
+
+export const generateCustomerPiPdf = (pi: CustomerPI, settings: ErpSettings) => {
+  const { doc, fileName } = buildCustomerPiJsPdf(pi, settings);
+  doc.save(fileName);
 };

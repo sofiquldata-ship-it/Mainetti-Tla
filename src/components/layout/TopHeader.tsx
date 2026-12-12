@@ -170,7 +170,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
         </div>
       </div>
 
-      <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+      <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
         {/* Notification Bell & Popover */}
         <div ref={bellRef} className="relative">
           <button
@@ -307,7 +307,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           )}
         </div>
 
-        {/* Active User Pill & Password Sign-In / Switcher */}
+        {/* Clickable User Profile / Switch Account */}
         <button
           type="button"
           onClick={() => {
@@ -317,8 +317,8 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             setShowLoginPw(false);
             setLoginModalOpen(true);
           }}
-          title={`Signed in as ${currentUser.fullName} (${currentUser.role}) — Click to switch account or sign in`}
-          className="inline-flex h-10 sm:h-auto items-center gap-2 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 py-1 text-left hover:bg-[#F1F5F9] transition-colors cursor-pointer"
+          title="Click to Sign In / Switch ERP User Account"
+          className="flex items-center gap-2 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 py-1 text-left hover:bg-[#F1F5F9] transition-colors cursor-pointer"
         >
           <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[#9E1B32] text-[10px] font-bold text-white shrink-0">
             {currentUser.fullName
@@ -328,78 +328,77 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               .slice(0, 2)
               .toUpperCase()}
           </span>
-          <span className="hidden md:flex flex-col leading-tight max-w-[135px]">
+          <div className="hidden md:flex flex-col leading-tight max-w-[135px]">
             <span className="text-[11px] font-bold text-[#0F172A] truncate">
               {currentUser.fullName}
             </span>
-            <span className="text-[9.5px] font-medium text-[#64748B] truncate">
+            <span className="text-[10px] font-medium text-[#64748B] truncate">
               {currentUser.role}
             </span>
-          </span>
+          </div>
           <LogIn className="h-3.5 w-3.5 text-[#64748B] shrink-0" />
         </button>
 
-        {/* Log Out to Full-Screen Login Page */}
+        {/* Log Out */}
         <button
           type="button"
           onClick={() => {
             logout();
             notify('Signed out. Please enter User ID & Password to sign in.', 'info');
           }}
-          title="Log Out & Lock ERP (Open Login Page)"
-          aria-label="Log Out"
-          className="inline-flex h-10 sm:h-auto items-center justify-center gap-1.5 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-2.5 py-1.5 text-xs font-bold text-[#DC2626] hover:bg-[#FEE2E2] transition-colors whitespace-nowrap cursor-pointer"
+          title="Sign Out & Lock ERP Session"
+          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-2.5 text-xs font-semibold text-[#DC2626] hover:bg-[#FEE2E2] transition-colors whitespace-nowrap cursor-pointer"
         >
-          <LogOut className="h-3.5 w-3.5 shrink-0" />
-          <span className="hidden xl:inline">Log Out</span>
+          <LogOut className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">Log Out</span>
         </button>
 
+        {/* Admin Field Rules */}
         {isAdminUser && (
           <button
             type="button"
             onClick={() => setFieldRulesMode((v) => !v)}
-            title="Admin Only: Hide, Lock, or Mark Entry Fields Mandatory (*)"
-            aria-label="Toggle Admin Field Rules"
-            className={`inline-flex h-10 sm:h-auto items-center justify-center gap-1.5 rounded-lg border px-2.5 sm:px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+            title="Admin: Configure Field Visibility, View Only Lock & Mandatory (*) Rules"
+            className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
               fieldRulesMode
-                ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8] ring-2 ring-[#3B82F6]/25'
+                ? 'border-[#1D4ED8] bg-[#1D4ED8] text-white'
                 : 'border-[#CBD5E1] bg-white text-[#334155] hover:bg-[#F1F5F9]'
             }`}
           >
-            <Lock className={`h-3.5 w-3.5 ${fieldRulesMode ? 'text-[#1D4ED8]' : 'text-[#9E1B32]'}`} />
+            <Lock className="h-3.5 w-3.5" />
             <span className="hidden md:inline">
               {fieldRulesMode ? 'Done Field Rules' : 'Field Rules'}
             </span>
           </button>
         )}
 
+        {/* App Settings */}
         {canViewPage('app-settings') && (
           <button
             type="button"
             onClick={() => onNavigate('app-settings')}
             title="App Settings"
-            aria-label="App Settings"
-            className={`inline-flex h-10 sm:h-auto items-center justify-center gap-1.5 rounded-lg border px-2.5 sm:px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+            className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
               activeModule === 'app-settings'
                 ? 'border-[#9E1B32] bg-[#F9EBEE] text-[#9E1B32]'
                 : 'border-[#CBD5E1] bg-white text-[#334155] hover:bg-[#F1F5F9]'
             }`}
           >
-            <SlidersHorizontal className="h-3.5 w-3.5 text-[#9E1B32]" />
+            <SlidersHorizontal className="h-3.5 w-3.5" />
             <span className="hidden md:inline">App Settings</span>
           </button>
         )}
 
+        {/* Backup / Excel */}
         {(canViewPage('admin-center') || canViewPage('app-settings')) && (
           <button
             type="button"
             onClick={onOpenSettings}
-            title="Quick Backup & Excel Import"
-            aria-label="Quick Backup and Excel Import"
-            className="inline-flex h-10 sm:h-auto items-center justify-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-[#334155] hover:bg-[#F1F5F9] transition-colors whitespace-nowrap"
+            title="Database Backup & Excel Import / Export"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-xs font-semibold text-[#334155] hover:bg-[#F1F5F9] transition-colors whitespace-nowrap cursor-pointer"
           >
             <Database className="h-3.5 w-3.5 text-[#9E1B32]" />
-            <span className="hidden sm:inline">Backup / Excel</span>
+            <span className="hidden lg:inline">Backup / Excel</span>
             <Settings className="h-3.5 w-3.5 text-[#64748B]" />
           </button>
         )}

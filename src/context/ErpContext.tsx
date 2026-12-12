@@ -1067,17 +1067,23 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const upsertSupplierMaster = useCallback(
     (s: SupplierMaster) => {
       const prev = stateRef.current;
-      const exists = prev.supplierMasters.some((x) => x.id === s.id);
+      const prevSup = prev.supplierMasters.find((x) => x.id === s.id);
+      const exists = Boolean(prevSup);
       const supplierMasters = exists
         ? prev.supplierMasters.map((x) => (x.id === s.id ? s : x))
         : [s, ...prev.supplierMasters];
       const normName = s.name.trim().toUpperCase();
-      const nextContact = s.contactPerson?.trim();
+      const prevContact = prevSup?.contactPerson?.trim() || '';
+      const nextContact = s.contactPerson?.trim() || '';
+      const contactChanged = Boolean(nextContact && nextContact !== prevContact);
 
       const touchedPOs: SupplierPO[] = [];
-      const supplierPOs = nextContact
+      const supplierPOs = contactChanged
         ? prev.supplierPOs.map((po) => {
-            if (po.supplierName.trim().toUpperCase() === normName) {
+            if (
+              po.supplierName.trim().toUpperCase() === normName &&
+              (po.supplierContact || '').trim() !== nextContact
+            ) {
               const updated = { ...po, supplierContact: nextContact };
               touchedPOs.push(updated);
               return updated;
@@ -1087,9 +1093,12 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         : prev.supplierPOs;
 
       const touchedPriceBooks: PriceBookItem[] = [];
-      const priceBook = nextContact
+      const priceBook = contactChanged
         ? prev.priceBook.map((pb) => {
-            if (pb.supplierName.trim().toUpperCase() === normName) {
+            if (
+              pb.supplierName.trim().toUpperCase() === normName &&
+              (pb.contactPerson || '').trim() !== nextContact
+            ) {
               const updated = { ...pb, contactPerson: nextContact };
               touchedPriceBooks.push(updated);
               return updated;
@@ -1103,7 +1112,7 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         'Supplier Master',
         exists ? 'UPDATE_SUPPLIER' : 'CREATE_SUPPLIER',
         s.supplierCode,
-        `${s.name} · Contact: ${s.contactPerson} (${s.approvalStatus})`
+        `${s.name} · Email: ${s.email || '—'}${s.ccEmails ? ` · CC: ${s.ccEmails}` : ''}`
       );
       setState({
         ...prev,

@@ -805,7 +805,6 @@ export const PendingPOOrdersView: React.FC<PendingPOOrdersViewProps> = ({
       <MintSection
         stepNumber="06.1"
         title="Orders Without Supplier PO Issued (Pending PO Backlog)"
-        subtitle="Real-time tracker of all Proforma Invoices & SKU lines where Supplier Purchase Orders have not been issued yet."
         rightSlot={
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex rounded-lg border border-[#CBD5E1] bg-white p-0.5">
@@ -942,9 +941,6 @@ export const PendingPOOrdersView: React.FC<PendingPOOrdersViewProps> = ({
               <CheckCircle2 className="h-8 w-8 text-[#059669] mx-auto" />
               <p className="text-sm font-bold text-[#0F172A]">
                 All matching Proforma Invoices have Supplier POs issued!
-              </p>
-              <p className="text-xs text-[#64748B]">
-                No unissued or pending PO orders match the active filter criteria.
               </p>
             </div>
           ) : (

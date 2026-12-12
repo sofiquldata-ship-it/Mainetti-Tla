@@ -156,6 +156,24 @@ BEGIN
   IF COL_LENGTH(N'erp.Trans_DeliveryChallan_Lines', N'ReturnedQty') IS NULL
     ALTER TABLE erp.Trans_DeliveryChallan_Lines ADD ReturnedQty INT NULL;
 END;
+
+IF OBJECT_ID(N'erp.Master_Suppliers', N'U') IS NOT NULL
+BEGIN
+  IF COL_LENGTH(N'erp.Master_Suppliers', N'CcEmails') IS NULL
+    ALTER TABLE erp.Master_Suppliers ADD CcEmails NVARCHAR(400) NULL;
+  IF COL_LENGTH(N'erp.Master_Suppliers', N'DefaultVdsMode') IS NULL
+    ALTER TABLE erp.Master_Suppliers ADD DefaultVdsMode NVARCHAR(20) NULL;
+  IF COL_LENGTH(N'erp.Master_Suppliers', N'DefaultTdsMode') IS NULL
+    ALTER TABLE erp.Master_Suppliers ADD DefaultTdsMode NVARCHAR(20) NULL;
+END;
+
+IF OBJECT_ID(N'erp.Trans_SupplierPO_Header', N'U') IS NOT NULL
+BEGIN
+  IF COL_LENGTH(N'erp.Trans_SupplierPO_Header', N'VdsMode') IS NULL
+    ALTER TABLE erp.Trans_SupplierPO_Header ADD VdsMode NVARCHAR(20) NULL;
+  IF COL_LENGTH(N'erp.Trans_SupplierPO_Header', N'TdsMode') IS NULL
+    ALTER TABLE erp.Trans_SupplierPO_Header ADD TdsMode NVARCHAR(20) NULL;
+END;
 `;
 
 function resolveDatabaseDir(): string {
@@ -257,9 +275,39 @@ export async function ensureDatabaseAutoMigrated(
 
     const dbDir = resolveDatabaseDir();
     const forceTables = tableCount < 40;
+    const columnHash = sha256(ADDITIVE_COLUMN_UPGRADES_SQL);
+    let additiveColumnsApplied = false;
+
+    const runAdditiveColumnsIfNeeded = async () => {
+      if (additiveColumnsApplied) return;
+      if (
+        recordedHashes.get('additive-columns') !== columnHash ||
+        appliedScripts.length > 0 ||
+        options?.force
+      ) {
+        await pool.request().query(ADDITIVE_COLUMN_UPGRADES_SQL);
+        await pool
+          .request()
+          .input('MigrationKey', sql.NVarChar(120), 'additive-columns')
+          .input('ContentHash', sql.NVarChar(64), columnHash)
+          .query(`
+            MERGE erp.Sys_SchemaMigrations AS target
+            USING (SELECT @MigrationKey AS MigrationKey) AS src
+            ON target.MigrationKey = src.MigrationKey
+            WHEN MATCHED THEN
+              UPDATE SET ContentHash = @ContentHash, AppliedAtUtc = SYSUTCDATETIME()
+            WHEN NOT MATCHED THEN
+              INSERT (MigrationKey, ContentHash) VALUES (@MigrationKey, @ContentHash);
+          `);
+      }
+      additiveColumnsApplied = true;
+    };
 
     // 3. Automatically execute any new or updated SQL schema/view/procedure script
     for (const fileName of MIGRATION_SCRIPTS) {
+      if (fileName === '04_views_and_reporting_queries.sql' || fileName === '05_stored_procedures.sql') {
+        await runAdditiveColumnsIfNeeded();
+      }
       const fullPath = path.join(dbDir, fileName);
       if (!fs.existsSync(fullPath)) continue;
 
@@ -296,28 +344,8 @@ export async function ensureDatabaseAutoMigrated(
       appliedScripts.push(fileName);
     }
 
-    // 4. Always run additive column upgrades (safe & fast) so existing tables gain new columns automatically
-    const columnHash = sha256(ADDITIVE_COLUMN_UPGRADES_SQL);
-    if (
-      recordedHashes.get('additive-columns') !== columnHash ||
-      appliedScripts.length > 0 ||
-      options?.force
-    ) {
-      await pool.request().query(ADDITIVE_COLUMN_UPGRADES_SQL);
-      await pool
-        .request()
-        .input('MigrationKey', sql.NVarChar(120), 'additive-columns')
-        .input('ContentHash', sql.NVarChar(64), columnHash)
-        .query(`
-          MERGE erp.Sys_SchemaMigrations AS target
-          USING (SELECT @MigrationKey AS MigrationKey) AS src
-          ON target.MigrationKey = src.MigrationKey
-          WHEN MATCHED THEN
-            UPDATE SET ContentHash = @ContentHash, AppliedAtUtc = SYSUTCDATETIME()
-          WHEN NOT MATCHED THEN
-            INSERT (MigrationKey, ContentHash) VALUES (@MigrationKey, @ContentHash);
-        `);
-    }
+    // 4. Ensure additive column upgrades ran even if view/procedure scripts were skipped
+    await runAdditiveColumnsIfNeeded();
 
     const updatedCountRes = await pool.request().query(`
       SELECT COUNT(*) AS TableCount

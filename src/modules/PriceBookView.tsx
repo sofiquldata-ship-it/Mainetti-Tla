@@ -228,6 +228,8 @@ export const PriceBookView: React.FC = () => {
     leadTimeWd: 7,
     rating: 4.5,
     approvalStatus: 'Approved',
+    defaultVdsMode: 'excluding',
+    defaultTdsMode: 'excluding',
   });
   const [newRetailerModalOpen, setNewRetailerModalOpen] = useState(false);
   const [newRetForm, setNewRetForm] = useState({
@@ -1276,6 +1278,8 @@ export const PriceBookView: React.FC = () => {
       leadTimeWd: Number(form.agreedLeadTimeWd) || 7,
       rating: 4.5,
       approvalStatus: 'Approved',
+      defaultVdsMode: 'excluding',
+      defaultTdsMode: 'excluding',
     });
     setNewSupplierModalOpen(true);
   };
@@ -1300,6 +1304,8 @@ export const PriceBookView: React.FC = () => {
       leadTimeWd: matchedSupplier.leadTimeWd,
       rating: matchedSupplier.rating,
       approvalStatus: matchedSupplier.approvalStatus,
+      defaultVdsMode: matchedSupplier.defaultVdsMode === 'including' ? 'including' : 'excluding',
+      defaultTdsMode: matchedSupplier.defaultTdsMode === 'including' ? 'including' : 'excluding',
     });
     setNewSupplierModalOpen(true);
   };
@@ -3426,6 +3432,51 @@ export const PriceBookView: React.FC = () => {
                       <option value="Approved">Approved</option>
                       <option value="Under Review">Under Review</option>
                     </select>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2">
+                  <span className="text-xs font-semibold text-[#334155]">Default PO VDS</span>
+                  <div className="inline-flex rounded border border-[#CBD5E1] bg-white p-0.5 text-[11px] font-semibold">
+                    {(['excluding', 'including'] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setNewSupForm({ ...newSupForm, defaultVdsMode: m })}
+                        className={`rounded px-2.5 py-0.5 whitespace-nowrap cursor-pointer transition-colors ${
+                          (newSupForm.defaultVdsMode || 'excluding') === m
+                            ? m === 'including'
+                              ? 'bg-[#047857] text-white'
+                              : 'bg-[#9E1B32] text-white'
+                            : 'text-[#475569] hover:text-[#0F172A]'
+                        }`}
+                      >
+                        {m === 'excluding' ? 'Excluding' : 'Including'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2">
+                  <span className="text-xs font-semibold text-[#334155]">Default PO TDS</span>
+                  <div className="inline-flex rounded border border-[#CBD5E1] bg-white p-0.5 text-[11px] font-semibold">
+                    {(['excluding', 'including'] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setNewSupForm({ ...newSupForm, defaultTdsMode: m })}
+                        className={`rounded px-2.5 py-0.5 whitespace-nowrap cursor-pointer transition-colors ${
+                          (newSupForm.defaultTdsMode || 'excluding') === m
+                            ? m === 'including'
+                              ? 'bg-[#047857] text-white'
+                              : 'bg-[#9E1B32] text-white'
+                            : 'text-[#475569] hover:text-[#0F172A]'
+                        }`}
+                      >
+                        {m === 'excluding' ? 'Excluding' : 'Including'}
+                      </button>
+                    ))}
                   </div>
                 </div>
               </div>

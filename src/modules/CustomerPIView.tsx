@@ -1979,11 +1979,11 @@ export const CustomerPIView: React.FC = () => {
           (mailLog?.customerSentAt ? 1 : 0) + (mailLog?.factorySentAt ? 1 : 0);
 
         return (
-          <div className="inline-flex items-center gap-1 whitespace-nowrap">
+          <div className="inline-flex items-center justify-end gap-1 whitespace-nowrap">
             <button
               type="button"
               onClick={() => setShortMailState({ pi: r, justCreated: false })}
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+              className={`inline-flex h-7 w-[74px] shrink-0 items-center justify-center gap-1 rounded-md px-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
                 sentCount === 2
                   ? 'bg-[#059669] text-white hover:bg-[#047857]'
                   : sentCount === 1
@@ -1998,34 +1998,34 @@ export const CustomerPIView: React.FC = () => {
                   : 'Send Short Mail to Customer & Factory Operations'
               }
             >
-              <Mail className="h-3 w-3" />
+              <Mail className="h-3 w-3 shrink-0" />
               <span>{sentCount === 2 ? 'Mailed ✓' : sentCount === 1 ? 'Mail (1/2)' : 'Mail'}</span>
             </button>
             <button
               type="button"
               onClick={() => setPrintingPI(r)}
-              className="inline-flex items-center gap-1 rounded-md bg-[#9E1B32] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#7D1527]"
+              className="inline-flex h-7 w-[56px] shrink-0 items-center justify-center gap-1 rounded-md bg-[#9E1B32] px-1.5 text-[11px] font-semibold text-white hover:bg-[#7D1527]"
               title="Preview & Print PI (A4)"
             >
-              <Printer className="h-3 w-3" />
+              <Printer className="h-3 w-3 shrink-0" />
               <span>Print</span>
             </button>
             <button
               type="button"
               onClick={() => generateCustomerPiPdf(r, state.settings)}
-              className="inline-flex items-center gap-1 rounded-md bg-[#1E293B] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#0F172A]"
+              className="inline-flex h-7 w-[52px] shrink-0 items-center justify-center gap-1 rounded-md bg-[#1E293B] px-1.5 text-[11px] font-semibold text-white hover:bg-[#0F172A]"
               title="Download PI PDF (A4)"
             >
-              <Download className="h-3 w-3" />
+              <Download className="h-3 w-3 shrink-0" />
               <span>PDF</span>
             </button>
             <button
               type="button"
               onClick={() => setHistoryPiId(r.id)}
-              className="inline-flex items-center gap-1 rounded-md border border-[#CBD5E1] bg-white px-2 py-1 text-[11px] font-semibold text-[#334155] hover:bg-[#F1F5F9]"
+              className="inline-flex h-7 w-[78px] shrink-0 items-center justify-center gap-1 rounded-md border border-[#CBD5E1] bg-white px-1.5 text-[11px] font-semibold text-[#334155] hover:bg-[#F1F5F9]"
               title="View Complete PI Change & Revision History (Who, When, What Changed)"
             >
-              <History className="h-3 w-3 text-[#9E1B32]" />
+              <History className="h-3 w-3 shrink-0 text-[#9E1B32]" />
               <span>History</span>
               {historyCount > 0 && (
                 <span className="px-1 rounded bg-[#F1F5F9] text-[10px] font-mono-tabular font-bold text-[#0F172A]">
@@ -2034,67 +2034,71 @@ export const CustomerPIView: React.FC = () => {
               )}
             </button>
 
-            {isHardLocked ? (
-              <button
-                type="button"
-                onClick={() => notify(lock?.reasonText || 'PI is permanently locked.', 'error')}
-                className="inline-flex items-center gap-1 rounded-md border border-[#FECACA] bg-[#FEF2F2] px-2 py-1 text-[11px] font-semibold text-[#B91C1C] cursor-not-allowed"
-                title={lock?.reasonText}
-              >
-                <Lock className="h-3 w-3" />
-                <span>Locked</span>
-              </button>
-            ) : isPoLocked ? (
-              <button
-                type="button"
-                onClick={() => setRevRequestPiId(r.id)}
-                className="inline-flex items-center gap-1 rounded-md border border-[#FDE68A] bg-[#FFFBEB] px-2 py-1 text-[11px] font-semibold text-[#B45309] hover:bg-[#FEF3C7]"
-                title={lock?.reasonText}
-              >
-                <ShieldAlert className="h-3 w-3" />
-                <span>Req. Revision</span>
-              </button>
-            ) : isRevPending ? (
-              <button
-                type="button"
-                onClick={() => handleEditPI(r)}
-                className="inline-flex items-center gap-1 rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-2 py-1 text-[11px] font-semibold text-[#1D4ED8] hover:bg-[#DBEAFE]"
-                title={lock?.reasonText}
-              >
-                <ShieldCheck className="h-3 w-3" />
-                <span>{currentUser.role === 'Super Admin' ? 'Review Rev' : 'Super Admin Req.'}</span>
-              </button>
-            ) : isRevApproved ? (
-              <button
-                type="button"
-                onClick={() => handleEditPI(r)}
-                className="inline-flex items-center gap-1 rounded-md bg-[#047857] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#065F46]"
-                title={lock?.reasonText}
-              >
-                <Unlock className="h-3 w-3" />
-                <span>Edit Rev</span>
-              </button>
-            ) : (
-              <>
+            <div className="inline-flex h-7 w-[118px] shrink-0 items-center gap-1">
+              {isHardLocked ? (
                 <button
                   type="button"
-                  onClick={() => handleCreateRevision(r)}
-                  className="p-1.5 rounded-md border border-[#CBD5E1] text-[#334155] hover:bg-[#F1F5F9]"
-                  title="Revise PI (Records full change history)"
+                  onClick={() => notify(lock?.reasonText || 'PI is permanently locked.', 'error')}
+                  className="inline-flex h-7 w-full items-center justify-center gap-1 rounded-md border border-[#FECACA] bg-[#FEF2F2] px-2 text-[11px] font-semibold text-[#B91C1C] cursor-not-allowed"
+                  title={lock?.reasonText}
                 >
-                  <CopyPlus className="h-3.5 w-3.5" />
+                  <Lock className="h-3 w-3 shrink-0" />
+                  <span>Locked</span>
                 </button>
+              ) : isPoLocked ? (
+                <button
+                  type="button"
+                  onClick={() => setRevRequestPiId(r.id)}
+                  className="inline-flex h-7 w-full items-center justify-center gap-1 rounded-md border border-[#FDE68A] bg-[#FFFBEB] px-2 text-[11px] font-semibold text-[#B45309] hover:bg-[#FEF3C7]"
+                  title={lock?.reasonText}
+                >
+                  <ShieldAlert className="h-3 w-3 shrink-0" />
+                  <span>Req. Revision</span>
+                </button>
+              ) : isRevPending ? (
                 <button
                   type="button"
                   onClick={() => handleEditPI(r)}
-                  className="rounded-md border border-[#CBD5E1] px-2 py-1 text-[11px] font-semibold text-[#334155] hover:bg-[#F1F5F9]"
+                  className="inline-flex h-7 w-full items-center justify-center gap-1 rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-1.5 text-[11px] font-semibold text-[#1D4ED8] hover:bg-[#DBEAFE]"
+                  title={lock?.reasonText}
                 >
-                  Edit
+                  <ShieldCheck className="h-3 w-3 shrink-0" />
+                  <span className="truncate">
+                    {currentUser.role === 'Super Admin' ? 'Review Rev' : 'Super Admin Req.'}
+                  </span>
                 </button>
-              </>
-            )}
+              ) : isRevApproved ? (
+                <button
+                  type="button"
+                  onClick={() => handleEditPI(r)}
+                  className="inline-flex h-7 w-full items-center justify-center gap-1 rounded-md bg-[#047857] px-2 text-[11px] font-semibold text-white hover:bg-[#065F46]"
+                  title={lock?.reasonText}
+                >
+                  <Unlock className="h-3 w-3 shrink-0" />
+                  <span>Edit Rev</span>
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleCreateRevision(r)}
+                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#CBD5E1] text-[#334155] hover:bg-[#F1F5F9]"
+                    title="Revise PI (Records full change history)"
+                  >
+                    <CopyPlus className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleEditPI(r)}
+                    className="inline-flex h-7 flex-1 items-center justify-center rounded-md border border-[#CBD5E1] px-2 text-[11px] font-semibold text-[#334155] hover:bg-[#F1F5F9]"
+                  >
+                    Edit
+                  </button>
+                </>
+              )}
+            </div>
 
-            {r.status !== 'Cancelled' && r.status !== 'Completed' && (
+            {r.status !== 'Cancelled' && r.status !== 'Completed' ? (
               <button
                 type="button"
                 onClick={() => {
@@ -2104,7 +2108,7 @@ export const CustomerPIView: React.FC = () => {
                   }
                   handleWorkflowTransition(r, 'Cancelled', 'Cancelled by user');
                 }}
-                className={`p-1 rounded-md border ${
+                className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border ${
                   lock && !lock.canCancel
                     ? 'border-[#E2E8F0] text-[#94A3B8] bg-[#F8FAFC] cursor-not-allowed'
                     : 'border-[#FDE68A] text-[#B45309] hover:bg-[#FFFBEB]'
@@ -2113,6 +2117,8 @@ export const CustomerPIView: React.FC = () => {
               >
                 <Ban className="h-3.5 w-3.5" />
               </button>
+            ) : (
+              <span className="inline-block h-7 w-7 shrink-0" aria-hidden="true" />
             )}
             <button
               type="button"
@@ -2130,7 +2136,7 @@ export const CustomerPIView: React.FC = () => {
                   notify(`Deleted PI ${r.piNumber}`, 'info');
                 }
               }}
-              className={`p-1 rounded-md border ${
+              className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border ${
                 lock && !lock.canDelete
                   ? 'border-[#E2E8F0] text-[#94A3B8] bg-[#F8FAFC] cursor-not-allowed'
                   : 'border-[#FECACA] text-[#B91C1C] hover:bg-[#FEF2F2]'
@@ -3053,43 +3059,15 @@ export const CustomerPIView: React.FC = () => {
                       <th className="px-1.5 py-2 text-right" />
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#F1F5F9]">
-                    {lines.length === 0 ? (
-                      <tr>
-                        <td
-                          colSpan={lineColOrder.length + 2}
-                          tabIndex={0}
-                          onPaste={(e) => handleLineCellPaste(e, 0, lineColOrder[0] || 'customerOrderRef')}
-                          className="py-10 text-center text-xs text-[#64748B] bg-white border-b border-[#CBD5E1]"
-                        >
-                          <div className="flex flex-col items-center justify-center gap-2">
-                            <p className="font-semibold text-xs text-[#334155]">
-                              {retailer
-                                ? `No line items added yet for ${retailer}. Click below to add the first row.`
-                                : 'Select a Retailer / Buyer above or click Add Line to begin.'}
-                            </p>
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => handleBulkAddRows(1)}
-                                className="inline-flex items-center gap-1.5 h-8 rounded-md bg-[#047857] px-3.5 text-xs font-bold text-white hover:bg-[#065F46] transition-colors shadow-sm"
-                              >
-                                <Plus className="h-4 w-4" />
-                                <span>+ Add Line Item</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setExcelPasteModalOpen(true)}
-                                className="inline-flex items-center gap-1.5 h-8 rounded-md border border-[#065F46] bg-[#ECFDF5] px-3 text-xs font-semibold text-[#065F46] hover:bg-[#D1FAE5] transition-colors"
-                              >
-                                <ClipboardPaste className="h-3.5 w-3.5" />
-                                <span>Paste from Excel</span>
-                              </button>
-                            </div>
-                          </div>
-                        </td>
-                      </tr>
-                    ) : (
+                  <tbody
+                    className="divide-y divide-[#F1F5F9]"
+                    onPaste={
+                      lines.length === 0
+                        ? (e) => handleLineCellPaste(e, 0, lineColOrder[0] || 'customerOrderRef')
+                        : undefined
+                    }
+                  >
+                    {lines.length === 0 ? null : (
                       lines.map((line, rowIdx) => {
                         const matchedArt = state.artworks.find((a) => a.id === line.artworkId);
                         const displayType = line.productType || matchedArt?.labelType || '—';

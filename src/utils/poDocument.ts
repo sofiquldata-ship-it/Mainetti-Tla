@@ -1,7 +1,18 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { ErpDatabaseState, SupplierPO, SupplierPOLine } from '../types/erp';
-import { formatNumber } from './calculations';
+import {
+  ErpDatabaseState,
+  PoVdsTdsMode,
+  SupplierPO,
+  SupplierPOLine,
+  TaxInclusionMode,
+} from '../types/erp';
+import {
+  deriveLegacyVdsTdsMode,
+  formatNumber,
+  formatPoTerm7Sentence,
+  resolvePoTaxModes,
+} from './calculations';
 import { MAINETTI_COMPANY_LOGO_DATA_URI, fitPdfLogoBox } from './companyLogo';
 import { hexToRgbTuple, resolveCompanyIdentity, resolveErpTheme } from './themeEngine';
 
@@ -56,7 +67,9 @@ export interface OfficialPODocumentData {
   approvedBy: string;
   termsHeader: string;
   termsList: string[];
-  vdsTdsMode: 'excluding' | 'including';
+  vdsMode: TaxInclusionMode;
+  tdsMode: TaxInclusionMode;
+  vdsTdsMode: PoVdsTdsMode;
   packetLabelHeader: string;
   packetLabelItems: string[];
   suggestedFileName: string;
@@ -243,8 +256,8 @@ export function buildOfficialPODocument(
   const totalUsd = Number(po.totalAmountUsd) || 0;
   const totalBdt = totalUsd * conversionRate;
 
-  const vdsTdsMode: 'excluding' | 'including' =
-    po.vdsTdsMode === 'including' ? 'including' : 'excluding';
+  const { vdsMode, tdsMode } = resolvePoTaxModes(po);
+  const vdsTdsMode = deriveLegacyVdsTdsMode(vdsMode, tdsMode);
 
   const legalUpper = identity.companyName.toUpperCase();
   const extraPoTerm = (state.settings.poTermsNote || '').trim();
@@ -255,7 +268,7 @@ export function buildOfficialPODocument(
     '4. Require replacement within 3 days for any QC rejection.',
     `5. Use BIN # ${binNo} For MUSOK.`,
     `6. Use TIN # ${tinNo} for required statutory purpose.`,
-    `7. The price mentioned in this Purchase Order is ${vdsTdsMode} VDS & TDS.`,
+    formatPoTerm7Sentence(vdsMode, tdsMode),
   ];
   if (extraPoTerm) {
     baseTerms.push(`8. ${extraPoTerm}`);
@@ -296,6 +309,8 @@ export function buildOfficialPODocument(
     approvedBy: po.approvedBy || identity.authorizedSignatory,
     termsHeader:
       'Final Transaction must be done at BDT which will be finalized by both Finance Team',
+    vdsMode,
+    tdsMode,
     vdsTdsMode,
     termsList: baseTerms,
     packetLabelHeader:
@@ -479,7 +494,10 @@ function drawPageHeaderAndParties(pdf: jsPDF, doc: OfficialPODocumentData) {
   });
 }
 
-export function downloadSupplierPOPdf(po: SupplierPO, state: ErpDatabaseState) {
+function createSupplierPOPdfDocument(
+  po: SupplierPO,
+  state: ErpDatabaseState
+): { pdf: jsPDF; fileName: string } {
   const doc = buildOfficialPODocument(po, state);
   const pdf = new jsPDF({
     orientation: 'portrait',
@@ -681,5 +699,18 @@ export function downloadSupplierPOPdf(po: SupplierPO, state: ErpDatabaseState) {
     pdf.text(sc.sub, sc.x + sc.w / 2, sigY + 6.6, { align: 'center', maxWidth: sc.w });
   }
 
-  pdf.save(doc.suggestedFileName);
+  return { pdf, fileName: doc.suggestedFileName };
+}
+
+export function buildSupplierPOPdfBlob(
+  po: SupplierPO,
+  state: ErpDatabaseState
+): { blob: Blob; fileName: string } {
+  const { pdf, fileName } = createSupplierPOPdfDocument(po, state);
+  return { blob: pdf.output('blob'), fileName };
+}
+
+export function downloadSupplierPOPdf(po: SupplierPO, state: ErpDatabaseState) {
+  const { pdf, fileName } = createSupplierPOPdfDocument(po, state);
+  pdf.save(fileName);
 }

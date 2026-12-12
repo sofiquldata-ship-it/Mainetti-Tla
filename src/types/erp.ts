@@ -177,6 +177,8 @@ export interface SupplierMaster {
   leadTimeWd: number;
   rating: number;
   approvalStatus: 'Approved' | 'Under Review' | 'Suspended';
+  defaultVdsMode?: TaxInclusionMode;
+  defaultTdsMode?: TaxInclusionMode;
   remarks?: string;
   isDemo?: boolean;
 }
@@ -366,7 +368,8 @@ export interface POAmendmentEntry {
   previousTotalQty: number;
 }
 
-export type PoVdsTdsMode = 'excluding' | 'including';
+export type TaxInclusionMode = 'excluding' | 'including';
+export type PoVdsTdsMode = 'excluding' | 'including' | 'mixed';
 
 export interface SupplierPO {
   id: string;
@@ -385,6 +388,8 @@ export interface SupplierPO {
   currency?: CurrencyCode;
   paymentTerms?: string;
   deliveryTerms?: string;
+  vdsMode?: TaxInclusionMode;
+  tdsMode?: TaxInclusionMode;
   vdsTdsMode?: PoVdsTdsMode;
   conversionRate: number;
   status: POStatus;
