@@ -2463,11 +2463,6 @@ export const StockReportView: React.FC<StockReportViewProps> = ({ onNavigate }) 
             ? 'Stock Balance & Delivery Register (By PI & Order)'
             : 'Consolidated Product Stock Position (By Product SKU)'
         }
-        subtitle={
-          viewMode === 'order-wise'
-            ? 'Click any row to inspect GRN receipts, delivery challans, stock movements, and take dispatch/procurement action.'
-            : 'Aggregated total stock in hand, delivered volume, and undelivered balance per product across all PIs.'
-        }
         compact
       >
         {viewMode === 'order-wise' ? (
@@ -2587,7 +2582,6 @@ export const StockReportView: React.FC<StockReportViewProps> = ({ onNavigate }) 
       <MintSection
         stepNumber="10.2"
         title="Management Breakdown — Customer Delivery Status & Warehouse Stock Value"
-        subtitle="Compare undelivered commitments per customer against available stock in each warehouse."
         compact
         rightSlot={
           <div className="inline-flex rounded-md border border-[#A7F3D0] bg-white p-0.5 no-print">

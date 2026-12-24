@@ -513,9 +513,6 @@ export const CustomerInvoicesView: React.FC = () => {
           <h1 className="text-xl font-bold text-[#0F172A] tracking-tight">
             Commercial Invoices &amp; Collections
           </h1>
-          <p className="text-xs text-[#64748B]">
-            Issue commercial invoices from approved PIs &amp; received challans, and track LC, TT &amp; BEFTN collections.
-          </p>
         </div>
         <button
           type="button"
@@ -585,7 +582,6 @@ export const CustomerInvoicesView: React.FC = () => {
               <KpiCard
                 label="Receivables Outstanding"
                 value={formatCurrencyUsd(kpis.outstandingUsd)}
-                subValue={`${openInvoices.length} open invoice(s)`}
                 accent="amber"
               />
             ),
@@ -597,7 +593,6 @@ export const CustomerInvoicesView: React.FC = () => {
               <KpiCard
                 label="Overdue AR Invoices"
                 value={kpis.overdueCount}
-                subValue="Past payment due date"
                 accent="crimson"
               />
             ),
@@ -643,7 +638,6 @@ export const CustomerInvoicesView: React.FC = () => {
                 <MintSection
                   stepNumber="01"
                   title={`Issue Customer Invoice (${nextInvoiceNo})`}
-                  subtitle="Supports partial or full PI invoicing; blocks over-invoicing above PI ordered quantity"
                 >
                   <form onSubmit={handleIssueInvoice} className="space-y-2">
                     {podReadyChallans.length > 0 && (
